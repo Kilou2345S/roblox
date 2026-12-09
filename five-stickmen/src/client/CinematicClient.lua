@@ -18,6 +18,7 @@ local shakeIntensity = 0
 
 local overlay, letterboxTop, letterboxBottom, title
 local handsModel
+local postEffects
 
 local function buildOverlay()
 	local gui = Instance.new("ScreenGui")
@@ -87,6 +88,38 @@ end
 
 local function fadeBlack(target, duration)
 	TweenService:Create(overlay, TweenInfo.new(duration, Enum.EasingStyle.Sine), { BackgroundTransparency = target }):Play()
+end
+
+local function setPostEffects(enabled)
+	if not postEffects then
+		postEffects = {}
+		local lighting = game:GetService("Lighting")
+
+		local dof = Instance.new("DepthOfFieldEffect")
+		dof.FarIntensity = 0.35
+		dof.FocusDistance = 45
+		dof.NearIntensity = 0.6
+		dof.Enabled = false
+		dof.Parent = lighting
+
+		local color = Instance.new("ColorCorrectionEffect")
+		color.Brightness = 0.02
+		color.Contrast = 0.14
+		color.Saturation = -0.18
+		color.TintColor = Color3.fromRGB(245, 240, 230)
+		color.Enabled = false
+		color.Parent = lighting
+
+		local vignette = Instance.new("ColorCorrectionEffect")
+		vignette.Brightness = -0.06
+		vignette.Enabled = false
+		vignette.Parent = lighting
+
+		postEffects = { dof, color, vignette }
+	end
+	for _, effect in postEffects do
+		effect.Enabled = enabled
+	end
 end
 
 local function letterbox(inOut)
@@ -180,6 +213,7 @@ function CinematicClient.Caption(text, duration)
 end
 
 function CinematicClient.End()
+	setPostEffects(false)
 	if not active then
 		return
 	end
@@ -209,6 +243,7 @@ function CinematicClient.Setup(remotes, callbacks)
 				callbacks.onStart()
 			end
 			camera.CameraType = Enum.CameraType.Scriptable
+			setPostEffects(true)
 			fadeBlack(0, 0)
 			task.delay(0.2, function()
 				fadeBlack(1, 1.8)

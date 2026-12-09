@@ -1,5 +1,12 @@
 local CinematicWorld = {}
 
+local CARDBOARD_MAT = (function()
+	local ok, material = pcall(function()
+		return Enum.Material.Cardboard
+	end)
+	return ok and material or Enum.Material.WoodPlanks
+end)()
+
 local function local_thunder_part(parent, position)
 	local holder = Instance.new("Part")
 	holder.Name = "SonOrage"
@@ -39,9 +46,12 @@ local function part(props, parent)
 	p.Anchored = true
 	p.TopSurface = Enum.SurfaceType.Smooth
 	p.BottomSurface = Enum.SurfaceType.Smooth
-	p.Material = Enum.Material.SmoothPlastic
+	local hasMaterial = props.Material ~= nil
 	for key, value in props do
 		p[key] = value
+	end
+	if not hasMaterial then
+		p.Material = CARDBOARD_MAT
 	end
 	p.Parent = parent
 	return p
