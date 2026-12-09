@@ -1,4 +1,6 @@
-import bpy, math
+import bpy, math, sys
+sys.path.append("/workspace/rage")
+from claw_defs import PALM_CENTER, PALM_SCALE, CLAWS, CLAW_SEGMENTS, CLAW_CURL, THUMB_POINTS
 
 C = bpy.context
 bpy.ops.wm.open_mainfile(filepath="/workspace/rage/THE_RAGE_MONSTER.blend")
@@ -40,27 +42,27 @@ for S, suf in ((-1, "Left"), (1, "Right")):
     bone(f"{suf}Hand", V(1.10 * S, 0.012, 1.602), V(1.30 * S, 0.012, 1.60), f"{suf}LowerArm")
 
     fingers = [
-        ("Index", -0.075, 1.00, -0.012),
-        ("Middle", -0.025, 1.10, -0.004),
-        ("Ring", 0.028, 1.00, 0.004),
-        ("Pinky", 0.078, 0.76, 0.012),
+        ("Index", -0.085, 1.15, -0.020),
+        ("Middle", -0.028, 1.30, -0.006),
+        ("Ring", 0.030, 1.18, 0.006),
+        ("Pinky", 0.088, 0.92, 0.018),
     ]
     for fname, zoff, flen, fan in fingers:
-        L = [0.095 * flen + 0.02, 0.080 * flen + 0.025, 0.065 * flen + 0.025]
-        x0 = 1.30 * S
+        L = [c * flen for c in CLAW_SEGMENTS]
+        x0 = 1.34 * S
         z0 = 1.60 + zoff
         p = V(x0, 0.012, z0)
         prev = f"{suf}Hand"
         for i in range(3):
             x1 = x0 + (sum(L[:i + 1])) * S
+            y1 = 0.012 - sum(CLAW_CURL[:i + 1])
             z1 = z0 + fan * (i + 1)
             nm = f"{suf}Hand{fname}{i + 1}"
-            bone(nm, p, V(x1, 0.005 - 0.02 * (i + 1), z1), prev)
-            p = V(x1, 0.005 - 0.02 * (i + 1), z1)
+            bone(nm, p, V(x1, y1, z1), prev)
+            p = V(x1, y1, z1)
             prev = nm
     # Thumb
-    tsp = [(1.13 * S, -0.09, 1.545), (1.19 * S, -0.165, 1.532),
-           (1.24 * S, -0.225, 1.518), (1.28 * S, -0.272, 1.505)]
+    tsp = [(px * S, py, pz) for px, py, pz in THUMB_POINTS]
     prev = f"{suf}Hand"
     for i in range(3):
         bone(f"{suf}HandThumb{i + 1}", tsp[i], tsp[i + 1], prev)

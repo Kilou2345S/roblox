@@ -218,32 +218,38 @@ def build_arm(s, suffix, mat):
                      [(0.66 * s, 0.01, 1.645), (0.85 * s, 0.012, 1.625),
                       (1.00 * s, 0.012, 1.610), (1.10 * s, 0.012, 1.602)],
                      [0.056, 0.052, 0.049, 0.047], mat=mat)
-    # Big hand: palm ellipsoid, flat front-back
-    palm = sphere(f"Hand{suffix}", (1.20 * s, 0.012, 1.60),
-                  (0.145, 0.055, 0.105), mat)
+    # Big claw hand: large palm, long sharp downward-curved claws
+    palm = sphere(f"Hand{suffix}", (1.22 * s, 0.012, 1.60),
+                  (0.185, 0.06, 0.145), mat)
     objs = [sh, up, fore, palm]
-    # Fingers (index, middle, ring, pinky) fanned along Z
+    # Claws (index, middle, ring, pinky) fanned along Z, hooked downward
     fingers = [
-        ("Index", -0.075, 1.00, 0.031, -0.012),
-        ("Middle", -0.025, 1.10, 0.033, -0.004),
-        ("Ring", 0.028, 1.00, 0.030, 0.004),
-        ("Pinky", 0.078, 0.76, 0.027, 0.012),
+        ("Index", -0.085, 1.15, -0.020, 0.036),
+        ("Middle", -0.028, 1.30, -0.006, 0.038),
+        ("Ring", 0.030, 1.18, 0.006, 0.036),
+        ("Pinky", 0.088, 0.92, 0.018, 0.032),
     ]
-    for fname, zoff, flen, frad, fan in fingers:
-        L = [0.095 * flen, 0.080 * flen, 0.065 * flen]
+    SEG = [0.155, 0.135, 0.125]
+    TAPER = [1.0, 0.72, 0.45, 0.05]
+    CURL = [0.020, 0.065, 0.135]
+    for fname, zoff, flen, fan, frad in fingers:
+        L = [c * flen for c in SEG]
         y0 = 0.012
-        sp = [(1.30 * s, y0, 1.60 + zoff),
-              (1.30 * s + (L[0] + 0.02) * s, y0 - 0.015, 1.60 + zoff + fan),
-              (1.30 * s + (L[0] + L[1] + 0.045) * s, y0 - 0.045, 1.60 + zoff + 2 * fan),
-              (1.30 * s + (L[0] + L[1] + L[2] + 0.065) * s, y0 - 0.085, 1.60 + zoff + 3 * fan)]
-        r = [frad, frad * 0.82, frad * 0.88, frad * 0.62]
-        parts_idx = make_tube(f"Finger{suffix}{fname}", sp, r, segments=10, mat=mat)
+        sp = [(1.34 * s, y0, 1.60 + zoff)]
+        xx, yy, zz = 1.34 * s, y0, 1.60 + zoff
+        for i in range(3):
+            xx += L[i] * s
+            yy -= CURL[i]
+            zz += fan * (i + 1)
+            sp.append((xx, yy, zz))
+        r = [frad * t for t in TAPER]
+        parts_idx = make_tube(f"Claw{suffix}{fname}", sp, r, segments=10, mat=mat)
         objs.append(parts_idx)
-    # Thumb toward front
-    tsp = [(1.13 * s, -0.09, 1.545), (1.19 * s, -0.165, 1.532),
-           (1.24 * s, -0.225, 1.518), (1.28 * s, -0.272, 1.505)]
-    thumb = make_tube(f"Finger{suffix}Thumb", tsp,
-                      [0.036, 0.031, 0.026, 0.021], segments=10, mat=mat)
+    # Thumb-claw toward front
+    tsp = [(1.16 * s, -0.075, 1.50), (1.24 * s, -0.150, 1.455),
+           (1.31 * s, -0.205, 1.400), (1.36 * s, -0.245, 1.335)]
+    thumb = make_tube(f"Claw{suffix}Thumb", tsp,
+                      [0.040, 0.030, 0.019, 0.002], segments=10, mat=mat)
     objs.append(thumb)
     return objs
 
