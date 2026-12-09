@@ -16,7 +16,7 @@ rouge, corps trapu, bras immenses, mains énormes à 5 doigts, jambes fines).
 
 ## Caractéristiques
 
-- Hauteur : 2,35 m — envergure T-pose : 3,27 m
+- Hauteur : 2,35 m — envergure T-pose : 3,27 m — tête ≈ 19% de la hauteur, torse ≈ 15% de largeur (calé sur le concept sheet)
 - Mesh : 5 414 vertices, 5 446 faces (budget mobile OK)
 - Symétrie parfaite gauche/droite (2 667 / 2 667 vertices)
 - 53 os dont 48 os de déformation et 30 os de doigts (3 par doigt)

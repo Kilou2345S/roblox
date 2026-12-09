@@ -131,18 +131,18 @@ mat_teeth = make_mat("RAGE_Teeth", (0.85, 0.85, 0.85), rough=0.35,
 parts = []
 
 # ---------------- HEAD ----------------
-head = sphere("Head", (0, 0, 2.08), (0.235, 0.225, 0.27), mat_black)
+head = sphere("Head", (0, 0, 2.12), (0.20, 0.19, 0.23), mat_black)
 parts.append(head)
 
 # Neck
-parts.append(make_tube("Neck", [(0, 0, 1.66), (0, 0, 1.78), (0, 0, 1.90)],
-                       [0.10, 0.095, 0.09], mat=mat_black))
+parts.append(make_tube("Neck", [(0, 0, 1.66), (0, 0, 1.80), (0, 0, 1.94)],
+                       [0.085, 0.08, 0.075], mat=mat_black))
 
 # Torso (charcoal)
 torso = make_tube("Torso",
                   [(0, -0.01, 0.90), (0, 0, 1.06), (0, 0, 1.28),
                    (0, 0, 1.48), (0, 0, 1.64), (0, 0, 1.78)],
-                  [0.155, 0.185, 0.205, 0.225, 0.24, 0.215], segments=20, mat=mat_charcoal)
+                  [0.115, 0.135, 0.15, 0.165, 0.175, 0.155], segments=20, mat=mat_charcoal)
 bpy.ops.object.select_all(action='DESELECT')
 torso.select_set(True)
 C.view_layer.objects.active = torso
@@ -153,20 +153,20 @@ for v in torso.data.vertices:
 parts.append(torso)
 
 # Pelvis block
-parts.append(sphere("Pelvis", (0, 0, 0.93), (0.165, 0.13, 0.12), mat_charcoal))
+parts.append(sphere("Pelvis", (0, 0, 0.93), (0.12, 0.10, 0.10), mat_charcoal))
 
 # ---------------- FACE ----------------
 # Eyes: emissive white, slightly narrowed
 for s in (-1, 1):
     e = sphere("EyeL" if s < 0 else "EyeR",
-               (0.10 * s, -0.19, 2.10), (0.055, 0.040, 0.048), mat_eyes)
+               (0.085 * s, -0.163, 2.13), (0.050, 0.036, 0.044), mat_eyes)
     parts.append(e)
 
 # Angry eyebrows: inner ends tilted down
 for s in (-1, 1):
     rot_y = math.radians(24 * s)   # left brow (+24) lowers its +X (inner) end
     b = box("BrowL" if s < 0 else "BrowR",
-            (0.105 * s, -0.183, 2.215), (0.14, 0.03, 0.042),
+            (0.09 * s, -0.168, 2.225), (0.125, 0.028, 0.038),
             rot=(0, rot_y, 0), mat=mat_black)
     parts.append(b)
 
@@ -178,12 +178,16 @@ mouth_pts = [
     (0.11, -0.085), (0.055, -0.115), (0.0, -0.128), (-0.055, -0.115),
     (-0.11, -0.085), (-0.165, -0.02),
 ]
-mouth = flat_poly("Mouth", mouth_pts, -0.176, 0.028, mat_red)
+mouth = flat_poly("Mouth", mouth_pts, -0.152, 0.026, mat_red)
 bpy.ops.object.select_all(action='DESELECT')
 mouth.select_set(True)
 C.view_layer.objects.active = mouth
-mouth.location = (0, 0, 1.905)
+mouth.location = (0, 0, 1.98)
 bpy.ops.object.transform_apply(location=True)
+# scale the snarl to the smaller head
+for v in mouth.data.vertices:
+    v.co.x *= 0.8
+    v.co.z = (v.co.z - 1.98) * 0.7 + 1.98
 parts.append(mouth)
 
 # Fangs: white triangles from top edge
@@ -192,12 +196,15 @@ fang_tris = []
 for fx in fang_xs:
     ztop = 0.052 if abs(fx) > 0.06 else 0.052
     fang_tris.append([(fx - 0.022, ztop), (fx + 0.022, ztop), (fx, ztop - 0.055)])
-fangs = tri_plate("Teeth", fang_tris, -0.190, mat_teeth)
+fangs = tri_plate("Teeth", fang_tris, -0.172, mat_teeth)
 bpy.ops.object.select_all(action='DESELECT')
 fangs.select_set(True)
 C.view_layer.objects.active = fangs
-fangs.location = (0, 0, 1.905)
+fangs.location = (0, 0, 1.98)
 bpy.ops.object.transform_apply(location=True)
+for v in fangs.data.vertices:
+    v.co.x *= 0.8
+    v.co.z = (v.co.z - 1.98) * 0.7 + 1.98
 parts.append(fangs)
 
 # ---------------- ARMS + HANDS ----------------
