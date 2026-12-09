@@ -1,0 +1,249 @@
+<roblox version="4">
+  <Item class="Lighting" referent="0">
+    <Properties>
+      <string name="Name">Lighting</string>
+      <Color3 name="Ambient">
+        <R>0.05</R>
+        <G>0.045</G>
+        <B>0.04</B>
+      </Color3>
+      <float name="Brightness">1.2</float>
+      <float name="ClockTime">0</float>
+      <Color3 name="FogColor">
+        <R>0.06</R>
+        <G>0.055</G>
+        <B>0.065</B>
+      </Color3>
+      <float name="FogEnd">450</float>
+      <float name="FogStart">60</float>
+      <bool name="GlobalShadows">true</bool>
+      <Color3 name="OutdoorAmbient">
+        <R>0.08</R>
+        <G>0.075</G>
+        <B>0.09</B>
+      </Color3>
+      <token name="Technology">3</token>
+    </Properties>
+  </Item>
+  <Item class="ReplicatedStorage" referent="1">
+    <Properties>
+      <string name="Name">ReplicatedStorage</string>
+    </Properties>
+    <Item class="Folder" referent="2">
+      <Properties>
+        <string name="Name">Shared</string>
+      </Properties>
+      <Item class="ModuleScript" referent="3">
+        <Properties>
+          <string name="Name">Config</string>
+          <string name="Source"><![CDATA[local Config = {}
+
+Config.Title = "THE RAGE"
+
+Config.WalkSpeed = 14
+Config.SprintSpeed = 22
+Config.CrouchSpeed = 7
+
+Config.Chapters = {
+	[1] = "Chapitre 1 — Le réveil",
+	[2] = "Chapitre 2 — Le bâtiment",
+	[3] = "Chapitre 3 — La chasse",
+	[4] = "Chapitre 4 — La destruction",
+	[5] = "Chapitre 5 — L'évasion",
+}
+
+Config.Remotes = {
+	"Feedback",
+	"Chapter",
+	"MonsterEvent",
+}
+
+return Config
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="ServerScriptService" referent="4">
+    <Properties>
+      <string name="Name">ServerScriptService</string>
+    </Properties>
+    <Item class="Script" referent="5">
+      <Properties>
+        <string name="Name">Server</string>
+        <token name="RunContext">0</token>
+        <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Lighting = game:GetService("Lighting")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+
+local remotes = Instance.new("Folder")
+remotes.Name = "Remotes"
+remotes.Parent = ReplicatedStorage
+
+for _, remoteName in Config.Remotes do
+	local remote = Instance.new("RemoteEvent")
+	remote.Name = remoteName
+	remote.Parent = remotes
+end
+
+local atmosphere = Instance.new("Atmosphere")
+atmosphere.Density = 0.35
+atmosphere.Offset = 0.2
+atmosphere.Color = Color3.fromRGB(60, 55, 65)
+atmosphere.Decay = Color3.fromRGB(25, 20, 30)
+atmosphere.Glare = 0.2
+atmosphere.Haze = 1.8
+atmosphere.Parent = Lighting
+
+local bloom = Instance.new("BloomEffect")
+bloom.Intensity = 0.4
+bloom.Size = 24
+bloom.Threshold = 0.85
+bloom.Parent = Lighting
+
+local ground = Instance.new("Part")
+ground.Name = "SolAttente"
+ground.Size = Vector3.new(64, 1, 64)
+ground.Position = Vector3.new(0, 0, 0)
+ground.Anchored = true
+ground.Color = Color3.fromRGB(45, 36, 28)
+ground.Material = Enum.Material.Cardboard
+ground.Parent = workspace
+
+local spawnLocation = Instance.new("SpawnLocation")
+spawnLocation.Size = Vector3.new(6, 1, 6)
+spawnLocation.Position = Vector3.new(0, 1, 0)
+spawnLocation.Anchored = true
+spawnLocation.Neutral = true
+spawnLocation.Color = Color3.fromRGB(70, 55, 40)
+spawnLocation.Parent = workspace
+
+local function onCharacterAdded(player, character)
+	local humanoid = character:WaitForChild("Humanoid")
+	humanoid.WalkSpeed = Config.WalkSpeed
+end
+
+local function onPlayerAdded(player)
+	player.CameraMode = Enum.CameraMode.LockFirstPerson
+	player.CharacterAdded:Connect(function(character)
+		onCharacterAdded(player, character)
+	end)
+	if player.Character then
+		onCharacterAdded(player, player.Character)
+	end
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+for _, player in Players:GetPlayers() do
+	onPlayerAdded(player)
+end
+
+print("[THE RAGE] Serveur prêt —", Config.Title)
+]]></string>
+      </Properties>
+    </Item>
+  </Item>
+  <Item class="StarterPlayer" referent="6">
+    <Properties>
+      <string name="Name">StarterPlayer</string>
+    </Properties>
+    <Item class="StarterPlayerScripts" referent="7">
+      <Properties>
+        <string name="Name">StarterPlayerScripts</string>
+      </Properties>
+      <Item class="LocalScript" referent="8">
+        <Properties>
+          <string name="Name">Client</string>
+          <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local remotes = ReplicatedStorage:WaitForChild("Remotes")
+local feedbackRemote = remotes:WaitForChild("Feedback")
+local chapterRemote = remotes:WaitForChild("Chapter")
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+camera.CameraType = Enum.CameraType.Custom
+player.CameraMode = Enum.CameraMode.LockFirstPerson
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "TheRageHUD"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local objective = Instance.new("TextLabel")
+objective.AnchorPoint = Vector2.new(0.5, 0)
+objective.Position = UDim2.new(0.5, 0, 0.03, 0)
+objective.Size = UDim2.new(0, 520, 0, 34)
+objective.BackgroundColor3 = Color3.fromRGB(15, 12, 10)
+objective.BackgroundTransparency = 0.4
+objective.TextColor3 = Color3.fromRGB(240, 220, 180)
+objective.Font = Enum.Font.PatrickHand
+objective.TextSize = 20
+objective.Text = "Bienvenue dans " .. Config.Title
+objective.Parent = gui
+
+local chapterNames = Config.Chapters
+
+chapterRemote.OnClientEvent:Connect(function(chapter)
+	objective.Text = chapterNames[chapter] or ("Chapitre " .. tostring(chapter))
+end)
+
+feedbackRemote.OnClientEvent:Connect(function(message)
+	objective.Text = tostring(message)
+	task.delay(4, function()
+		objective.Text = ""
+	end)
+end)
+
+local sprinting = false
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.LeftShift then
+		sprinting = true
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.LeftShift then
+		sprinting = false
+	end
+end)
+
+local function onCharacterAdded(character)
+	local humanoid = character:WaitForChild("Humanoid")
+	while character.Parent do
+		local target = sprinting and Config.SprintSpeed or Config.WalkSpeed
+		humanoid.WalkSpeed = target
+		task.wait(0.1)
+	end
+end
+
+if player.Character then
+	task.spawn(onCharacterAdded, player.Character)
+end
+player.CharacterAdded:Connect(onCharacterAdded)
+
+print("[THE RAGE] Client prêt")
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="Workspace" referent="9">
+    <Properties>
+      <string name="Name">Workspace</string>
+      <bool name="FilteringEnabled">true</bool>
+      <bool name="NeedsPivotMigration">false</bool>
+    </Properties>
+  </Item>
+</roblox>
