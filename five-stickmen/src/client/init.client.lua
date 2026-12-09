@@ -26,14 +26,19 @@ gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.Parent = player:WaitForChild("PlayerGui")
 
+local showRoleSelection = false
+
 CinematicClient.Setup(remotes, {
 	onStart = function()
 		gui.Enabled = false
 	end,
 	onEnd = function()
 		gui.Enabled = true
+		showRoleSelection = true
 	end,
 })
+
+
 
 local objective = Instance.new("TextLabel")
 objective.AnchorPoint = Vector2.new(0.5, 0)
@@ -149,6 +154,10 @@ for roleName, role in Roles do
 			setRoleRemote:FireServer(roleName)
 		end)
 	end
+end
+
+if showRoleSelection and not player:GetAttribute("Role") then
+	roleFrame.Visible = true
 end
 
 objectiveValue.Changed:Connect(function(value)

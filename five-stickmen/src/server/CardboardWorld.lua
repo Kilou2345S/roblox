@@ -83,6 +83,25 @@ function Cardboard.buildWall(folder, axis, fixed, from, to, gaps)
 		end
 		part({ Name = "MurCarton", Size = size, CFrame = cframe, Color = COLORS.wall }, folder)
 
+		if length > 4 then
+			local stripCount = math.min(math.floor(length / 5), 6)
+			local spacing = length / (stripCount + 1)
+			for i = 1, stripCount do
+				local offset = -length / 2 + spacing * i
+				local stripSize = axis == "x" and Vector3.new(0.35, WALL_HEIGHT - 1, 1.1) or Vector3.new(1.1, WALL_HEIGHT - 1, 0.35)
+				local stripCf = axis == "x"
+					and CFrame.new(mid + offset, WALL_HEIGHT / 2, fixed)
+					or CFrame.new(fixed, WALL_HEIGHT / 2, mid + offset)
+				part({
+					Name = "Ondulation",
+					Size = stripSize,
+					CFrame = stripCf,
+					Color = COLORS.wallDark,
+					Transparency = 0.25,
+				}, folder)
+			end
+		end
+
 		local flapSize = axis == "x" and Vector3.new(length, 0.6, 1.3) or Vector3.new(1.3, 0.6, length)
 		part({ Name = "Rabat", Size = flapSize, CFrame = cframe * CFrame.new(0, WALL_HEIGHT / 2 + 0.3, 0), Color = COLORS.flap }, folder)
 

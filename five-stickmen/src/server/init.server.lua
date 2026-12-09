@@ -113,6 +113,16 @@ local function buildAll()
 
 	world = Cardboard.buildWorld(worldFolder)
 
+	local ambience = Instance.new("Sound")
+	ambience.Name = "Ambiance"
+	ambience.SoundId = "rbxasset://sounds/bass.wav"
+	ambience.Pitch = 0.18
+	ambience.Volume = 0.35
+	ambience.Looped = true
+	ambience.RollOffMaxDistance = 250
+	ambience.Parent = worldFolder
+	ambience:Play()
+
 	monster = Stickman.Build(worldFolder, world.monsterSpawn)
 	monsterConnection = Stickman.Start(monster, Config, {
 		getAggression = function()

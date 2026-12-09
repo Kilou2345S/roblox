@@ -140,6 +140,7 @@ function StickmanActor.StopAll(actor)
 end
 
 function StickmanActor.Walk(actor, waypoints, speed, onDone)
+	StickmanActor.StopAll(actor)
 	local root = actor.root
 	local index = 1
 	local connection

@@ -1,5 +1,29 @@
 local CinematicWorld = {}
 
+local function local_thunder_part(parent, position)
+	local holder = Instance.new("Part")
+	holder.Name = "SonOrage"
+	holder.Size = Vector3.new(1, 1, 1)
+	holder.Transparency = 1
+	holder.CanCollide = false
+	holder.CanQuery = false
+	holder.Anchored = true
+	holder.CFrame = CFrame.new(position)
+	holder.Parent = parent
+	return holder
+end
+
+local function sound(parent, id, pitch, volume, looped, distance)
+	local s = Instance.new("Sound")
+	s.SoundId = id
+	s.PlaybackSpeed = pitch or 1
+	s.Volume = volume or 1
+	s.Looped = looped or false
+	s.RollOffMaxDistance = distance or 200
+	s.Parent = parent
+	return s
+end
+
 local ORIGIN = Vector3.new(0, 1500, 0)
 local WAKE = Vector3.new(600, 0, 0)
 
@@ -102,6 +126,20 @@ function CinematicWorld.Build(folder)
 	end
 	ground(0, -25, 240, 12, Color3.fromRGB(66, 66, 72))
 	ground(0, 34, 240, 10, Color3.fromRGB(66, 66, 72))
+
+	for _, puddle in { { -30, 8, 14, 6 }, { 0, 18, 22, 8 }, { 38, 10, 16, 6 }, { -60, 16, 12, 7 }, { 62, 20, 14, 6 } } do
+		P({ Name = "Flaque", Size = Vector3.new(puddle[3], 0.08, puddle[4]), CFrame = CFrame.new(base.X + puddle[1], base.Y + 0.07, base.Z + puddle[2]), Color = Color3.fromRGB(36, 40, 48), Reflectance = 0.6 })
+	end
+
+	local lightningHolder = P({ Name = "Eclair", Size = Vector3.new(1, 1, 1), Transparency = 1, CanCollide = false, CanQuery = false, CFrame = CFrame.new(base.X, base.Y + 90, base.Z - 20) })
+	local lightningLight = Instance.new("PointLight")
+	lightningLight.Color = Color3.fromRGB(210, 225, 255)
+	lightningLight.Brightness = 0
+	lightningLight.Range = 600
+	lightningLight.Parent = lightningHolder
+	world.lightningLight = lightningLight
+	world.thunderSound = sound(local_thunder_part(folder, base), "rbxasset://sounds/bass.wav", 0.3, 6, false, 600)
+	world.growlSound = sound(local_thunder_part(folder, base + WAKE + Vector3.new(-40, 20, -50)), "rbxasset://sounds/bass.wav", 0.22, 7, false, 400)
 
 	for _, x in { -70, -25, 25, 70 } do
 		P({ Name = "Lampadaire", Size = Vector3.new(0.8, 18, 0.8), CFrame = CFrame.new(base.X + x, base.Y + 9, base.Z - 20), Color = Color3.fromRGB(45, 45, 50) })
@@ -275,7 +313,8 @@ function CinematicWorld.Build(folder)
 	anchor(folder, "CinShot11", CFrame.lookAt(base + Vector3.new(-28, 15, -33), base + Vector3.new(10, 3, -52)), CFrame.lookAt(base + Vector3.new(-27.5, 14.6, -33.5), base + Vector3.new(10, 3, -52)))
 	anchor(folder, "CinShot12", CFrame.lookAt(base + Vector3.new(-28, 15, -33), base + Vector3.new(10, 3, -52)), CFrame.lookAt(base + Vector3.new(-28, 15, -33), base + Vector3.new(10, 3, -52)))
 
-	rainEmitter(folder, CFrame.new(base + Vector3.new(0, 70, 4)), Vector3.new(240, 2, 130), 900, 60)
+	rainEmitter(folder, CFrame.new(base + Vector3.new(0, 70, 4)), Vector3.new(240, 2, 130), 1400, 70)
+	rainEmitter(folder, CFrame.new(base + Vector3.new(0, 55, -60)), Vector3.new(100, 2, 60), 700, 65)
 
 	local wakeBase = base + WAKE
 	local function WP(props)
@@ -341,6 +380,13 @@ function CinematicWorld.Build(folder)
 	for _, tapeSpot in { wakeC(-20, 38, 44.6), wakeC(10, 20, 44.6), wakeC(-55, 10, -43.4) } do
 		WP({ Name = "Scotch", Size = Vector3.new(3, 1.6, 0.3), CFrame = tapeSpot, Color = C.tape, Transparency = 0.3 })
 	end
+
+	for _, wy in { 6, 14, 22, 30, 38 } do
+		WP({ Name = "Ondulation", Size = Vector3.new(120, 0.3, 0.15), CFrame = wakeC(0, wy, 44.4), Color = Color3.fromRGB(160, 126, 86) })
+		WP({ Name = "Ondulation", Size = Vector3.new(0.3, wallH, 0.15), CFrame = wakeC(-61.4, wallH / 2, 0), Color = Color3.fromRGB(160, 126, 86) })
+	end
+	WP({ Name = "CartonDechire", Size = Vector3.new(6, 4, 0.4), CFrame = wakeC(30, 8, 30) * CFrame.Angles(0, math.rad(15), math.rad(8)), Color = C.flap })
+	WP({ Name = "CartonDechire", Size = Vector3.new(4, 5, 0.4), CFrame = wakeC(-50, 6, -35) * CFrame.Angles(0, math.rad(-25), math.rad(-6)), Color = C.flap })
 
 	stickmanDoodle(folder, wakeC(0, 30, 44.5) * CFrame.Angles(0, math.rad(180), 0))
 	stickmanDoodle(folder, wakeC(12, 28, 44.5) * CFrame.Angles(0, math.rad(180), 0))

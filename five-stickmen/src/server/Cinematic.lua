@@ -177,7 +177,21 @@ function Cinematic.Play(player)
 		return true
 	end
 
+	local function caption(text, duration)
+		fire(player, "CAPTION", { text = text, duration = duration or 3 })
+	end
+
 	fire(player, "SHOT", 1)
+	task.delay(3, function()
+		if not skippedNow() then
+			world.thunderSound:Play()
+			task.delay(1.1, function()
+				if not skippedNow() then
+					world.thunderSound:Play()
+				end
+			end)
+		end
+	end)
 	waitBeat(5)
 	if not skippedNow() then
 		for _, entry in world.doorPanels do
@@ -193,6 +207,7 @@ function Cinematic.Play(player)
 	end
 
 	fire(player, "SHOT", 2)
+	caption("Bon... on prend quoi ce soir ?", 3.5)
 	for i, actor in actors do
 		local path = {
 			world.actorsSpawn[i],
@@ -230,6 +245,7 @@ function Cinematic.Play(player)
 	end
 
 	fire(player, "SHOT", 4)
+	caption("Prends la lampe torche, on sait jamais.", 3.5)
 	StickmanActor.Face(actors[1], world.drinkSpot)
 	StickmanActor.Reach(actors[1], "D", 95)
 	local drink = Instance.new("Part")
@@ -270,6 +286,7 @@ function Cinematic.Play(player)
 	end
 
 	fire(player, "SHOT", 6)
+	caption("Attends... ce n'est pas normal là.", 3)
 	for _, actor in actors do
 		StickmanActor.Face(actor, world.belt.Position)
 	end
@@ -310,6 +327,7 @@ function Cinematic.Play(player)
 	end
 
 	fire(player, "SHOT", 9)
+	caption("COUREZ !!", 2.5)
 	startFlicker(true)
 	for i, paper in world.papers do
 		TweenService:Create(paper, TweenInfo.new(1.8 + i * 0.15, Enum.EasingStyle.Sine), {
@@ -365,11 +383,13 @@ function Cinematic.Play(player)
 	end
 
 	fire(player, "SHOT", 13)
+	caption("où... où est-ce qu'on est ?", 4)
 	TweenService:Create(world.wakeLight, TweenInfo.new(4), { Brightness = 0.9 }):Play()
 	task.delay(6, function()
 		if skippedNow() then
 			return
 		end
+		world.growlSound:Play()
 		world.stepsSound:Play()
 		task.delay(0.9, function()
 			world.stepsSound:Play()

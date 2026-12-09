@@ -31,8 +31,9 @@ local function buildOverlay()
 	overlay.Name = "Noir"
 	overlay.Size = UDim2.fromScale(1, 1)
 	overlay.BackgroundColor3 = Color3.new(0, 0, 0)
-	overlay.BackgroundTransparency = 0
+	overlay.BackgroundTransparency = 1
 	overlay.BorderSizePixel = 0
+	overlay.ZIndex = 10
 	overlay.Parent = gui
 
 	letterboxTop = Instance.new("Frame")
@@ -151,6 +152,33 @@ local function buildHands()
 	end)
 end
 
+local captionLabel
+
+function CinematicClient.Caption(text, duration)
+	if not captionLabel then
+		captionLabel = Instance.new("TextLabel")
+		captionLabel.AnchorPoint = Vector2.new(0.5, 1)
+		captionLabel.Position = UDim2.new(0.5, 0, 0.82, 0)
+		captionLabel.Size = UDim2.new(0.7, 0, 0, 40)
+		captionLabel.BackgroundTransparency = 0.45
+		captionLabel.BackgroundColor3 = Color3.new(0, 0, 0)
+		captionLabel.Font = Enum.Font.PatrickHand
+		captionLabel.TextScaled = true
+		captionLabel.TextColor3 = Color3.fromRGB(235, 225, 205)
+		captionLabel.Text = ""
+		captionLabel.Visible = false
+		captionLabel.ZIndex = 6
+		captionLabel.Parent = overlay.Parent
+	end
+	captionLabel.Text = text
+	captionLabel.Visible = true
+	task.delay(duration, function()
+		if captionLabel.Text == text then
+			captionLabel.Visible = false
+		end
+	end)
+end
+
 function CinematicClient.End()
 	if not active then
 		return
@@ -160,6 +188,9 @@ function CinematicClient.End()
 	letterbox(false)
 	fadeBlack(1, 0.8)
 	title.Visible = false
+	if captionLabel then
+		captionLabel.Visible = false
+	end
 	CinematicClient.skipHint.Visible = false
 	camera.CameraType = Enum.CameraType.Custom
 	player.CameraMode = Enum.CameraMode.LockFirstPerson
@@ -178,9 +209,9 @@ function CinematicClient.Setup(remotes, callbacks)
 				callbacks.onStart()
 			end
 			camera.CameraType = Enum.CameraType.Scriptable
-			fadeBlack(1, 0)
-			task.delay(0.3, function()
-				fadeBlack(0.15, 1.6)
+			fadeBlack(0, 0)
+			task.delay(0.2, function()
+				fadeBlack(1, 1.8)
 			end)
 			letterbox(true)
 			CinematicClient.skipHint.Visible = true
@@ -193,7 +224,7 @@ function CinematicClient.Setup(remotes, callbacks)
 			elseif extra == 13 then
 				task.delay(1.4, function()
 					if currentShot == 13 then
-						fadeBlack(0.05, 3)
+						fadeBlack(1, 3)
 					end
 				end)
 			elseif extra == 14 then
@@ -202,6 +233,8 @@ function CinematicClient.Setup(remotes, callbacks)
 				title.Visible = true
 				TweenService:Create(title, TweenInfo.new(1.5), { TextTransparency = 0, TextStrokeTransparency = 0.6 }):Play()
 			end
+		elseif kind == "CAPTION" then
+			CinematicClient.Caption(extra and extra.text or "", extra and extra.duration or 3)
 		elseif kind == "CINE_END" then
 			CinematicClient.End()
 			if callbacks and callbacks.onEnd then

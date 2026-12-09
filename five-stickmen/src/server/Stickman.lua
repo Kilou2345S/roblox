@@ -216,13 +216,25 @@ function Stickman.Start(model, config, ctx)
 		end
 	end
 
-	local function nearestBreakable()
-		local best, bestDistance = nil, 9
+	local breakableCache = {}
+	do
 		for _, descendant in workspace:GetDescendants() do
 			if descendant:IsA("BasePart") and descendant:GetAttribute("Breakable") then
-				local d = (descendant.Position - root.Position).Magnitude
+				table.insert(breakableCache, descendant)
+			end
+		end
+	end
+
+	local function nearestBreakable()
+		local best, bestDistance = nil, 9
+		for i = #breakableCache, 1, -1 do
+			local part = breakableCache[i]
+			if part.Parent == nil or part:GetAttribute("Breakable") == false then
+				table.remove(breakableCache, i)
+			else
+				local d = (part.Position - root.Position).Magnitude
 				if d < bestDistance then
-					best, bestDistance = descendant, d
+					best, bestDistance = part, d
 				end
 			end
 		end
