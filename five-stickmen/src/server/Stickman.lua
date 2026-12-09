@@ -56,15 +56,15 @@ function Stickman.Build(parent, spawnPosition)
 	legL.CFrame = torso.CFrame * legLMotor.C0 * legLMotor.C1:Inverse()
 	legR.CFrame = torso.CFrame * legRMotor.C0 * legRMotor.C1:Inverse()
 
-	for _, offset in { -1.1, 1.1 } do
+	for _, offset in { -1.05, 1.05 } do
 		local eye = Instance.new("Part")
 		eye.Name = "Oeil"
-		eye.Size = Vector3.new(0.9, 0.55, 0.25)
-		eye.Color = Color3.fromRGB(255, 40, 40)
+		eye.Size = Vector3.new(1.15, 0.75, 0.25)
+		eye.Color = Color3.fromRGB(255, 255, 255)
 		eye.Material = Enum.Material.Neon
 		eye.CanCollide = false
 		eye.Massless = true
-		eye.CFrame = head.CFrame * CFrame.new(offset, 0.35, -2.1) * CFrame.Angles(0, 0, offset > 0 and math.rad(-18) or math.rad(18))
+		eye.CFrame = head.CFrame * CFrame.new(offset, 0.85, -1.76) * CFrame.Angles(0, 0, offset > 0 and math.rad(-20) or math.rad(20))
 		local weld = Instance.new("WeldConstraint")
 		weld.Part0 = head
 		weld.Part1 = eye
@@ -72,25 +72,68 @@ function Stickman.Build(parent, spawnPosition)
 		eye.Parent = model
 	end
 
-	local face = Instance.new("SurfaceGui")
-	face.Face = Enum.NormalId.Front
-	face.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	face.PixelsPerStud = 20
-	face.Parent = head
-	local faceLabel = Instance.new("TextLabel")
-	faceLabel.Size = UDim2.fromScale(1, 1)
-	faceLabel.BackgroundTransparency = 1
-	faceLabel.Font = Enum.Font.PatrickHand
-	faceLabel.TextScaled = true
-	faceLabel.TextColor3 = Color3.fromRGB(15, 12, 10)
-	faceLabel.Text = ">:(" 
-	faceLabel.Parent = face
+	local mouth = limb("Bouche", Vector3.new(3.3, 1.15, 0.7), Color3.fromRGB(70, 12, 10))
+	mouth.Shape = Enum.PartType.Ball
+	mouth.CFrame = head.CFrame * CFrame.new(0, -0.75, -1.7)
+	local mouthWeld = Instance.new("WeldConstraint")
+	mouthWeld.Part0 = head
+	mouthWeld.Part1 = mouth
+	mouthWeld.Parent = mouth
+
+	for i = 0, 8 do
+		local angle = math.rad(-36 + i * 9)
+		local tooth = limb("Dent" .. i, Vector3.new(0.34, 0.52, 0.14), Color3.fromRGB(250, 248, 240))
+		tooth.Material = Enum.Material.Neon
+		local radius = 2.24
+		local pos = Vector3.new(math.sin(angle) * radius, -0.45, -math.cos(angle) * radius)
+		tooth.CFrame = head.CFrame * CFrame.new(pos) * CFrame.Angles(0, -angle, 0)
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = head
+		weld.Part1 = tooth
+		weld.Parent = tooth
+
+		local lower = limb("DentBas" .. i, Vector3.new(0.3, 0.45, 0.14), Color3.fromRGB(245, 243, 235))
+		lower.Material = Enum.Material.Neon
+		lower.CFrame = head.CFrame * CFrame.new(pos + Vector3.new(0, -0.55, -0.02)) * CFrame.Angles(0, -angle, 0)
+		local lowerWeld = Instance.new("WeldConstraint")
+		lowerWeld.Part0 = head
+		lowerWeld.Part1 = lower
+		lowerWeld.Parent = lower
+	end
 
 	local light = Instance.new("PointLight")
-	light.Color = Color3.fromRGB(255, 30, 30)
+	light.Color = Color3.fromRGB(235, 240, 255)
 	light.Brightness = 2
 	light.Range = 26
 	light.Parent = torso
+
+	local ember = Instance.new("PointLight")
+	ember.Color = Color3.fromRGB(255, 115, 25)
+	ember.Brightness = 1.2
+	ember.Range = 20
+	ember.Parent = torso
+
+	for _, side in { -1, 1 } do
+		local armPart = side < 0 and armL or armR
+		local hand = limb(side < 0 and "MainG" or "MainD", Vector3.new(1.6, 0.6, 1.9), Color3.fromRGB(15, 13, 12))
+		hand.CFrame = armPart.CFrame * CFrame.new(0, -4.6, 0)
+		local handWeld = Instance.new("WeldConstraint")
+		handWeld.Part0 = armPart
+		handWeld.Part1 = hand
+		handWeld.Parent = hand
+
+		for finger = 1, 5 do
+			local fx = (finger - 3) * 0.32
+			local flen = 1.1 - math.abs(finger - 3) * 0.12
+			local digit = limb(side < 0 and "DoigtG" .. finger or "DoigtD" .. finger,
+				Vector3.new(0.22, flen, 0.22), Color3.fromRGB(15, 13, 12))
+			digit.CFrame = hand.CFrame * CFrame.new(fx, -0.9 - flen / 2, 0)
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = hand
+			weld.Part1 = digit
+			weld.Parent = digit
+		end
+	end
 
 	local stepSound = Instance.new("Sound")
 	stepSound.SoundId = "rbxasset://sounds/bass.wav"
