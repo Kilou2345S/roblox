@@ -8,6 +8,7 @@ local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
 local Config = require(ReplicatedStorage.Shared.Config)
 local Roles = require(ReplicatedStorage.Shared.Roles)
+local CinematicClient = require(script.CinematicClient)
 
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local setRoleRemote = remotes:WaitForChild("SetRole")
@@ -24,6 +25,15 @@ gui.Name = "StickmenHUD"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.Parent = player:WaitForChild("PlayerGui")
+
+CinematicClient.Setup(remotes, {
+	onStart = function()
+		gui.Enabled = false
+	end,
+	onEnd = function()
+		gui.Enabled = true
+	end,
+})
 
 local objective = Instance.new("TextLabel")
 objective.AnchorPoint = Vector2.new(0.5, 0)

@@ -36,6 +36,33 @@
       </Properties>
       <Item class="ModuleScript" referent="3">
         <Properties>
+          <string name="Name">CinematicConfig</string>
+          <string name="Source"><![CDATA[local CinematicConfig = {
+	Shots = {
+		[1] = 9,
+		[2] = 7,
+		[3] = 5,
+		[4] = 5.5,
+		[5] = 7,
+		[6] = 4,
+		[7] = 3,
+		[8] = 3,
+		[9] = 3,
+		[10] = 3,
+		[11] = 4,
+		[12] = 5,
+		[13] = 12,
+		[14] = 5,
+	},
+	Title = "OÙ SOMMES-NOUS ?",
+}
+
+return CinematicConfig
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="4">
+        <Properties>
           <string name="Name">Config</string>
           <string name="Source"><![CDATA[local Config = {
 	WalkSpeed = 14,
@@ -69,7 +96,7 @@ return Config
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="4">
+      <Item class="ModuleScript" referent="5">
         <Properties>
           <string name="Name">Roles</string>
           <string name="Source"><![CDATA[local Roles = {
@@ -137,11 +164,11 @@ return Roles
       </Item>
     </Item>
   </Item>
-  <Item class="ServerScriptService" referent="5">
+  <Item class="ServerScriptService" referent="6">
     <Properties>
       <string name="Name">ServerScriptService</string>
     </Properties>
-    <Item class="Script" referent="6">
+    <Item class="Script" referent="7">
       <Properties>
         <string name="Name">Server</string>
         <token name="RunContext">0</token>
@@ -469,9 +496,21 @@ Players.PlayerRemoving:Connect(function(player)
 end)
 
 buildAll()
+
+Cinematic.Init(remotes, {
+	getGameplaySpawn = function()
+		return world.spawnPosition
+	end,
+})
+
+for _, player in Players:GetPlayers() do
+	if player.Character and not player:GetAttribute("CinematicDone") then
+		task.spawn(Cinematic.Play, player)
+	end
+end
 ]]></string>
       </Properties>
-      <Item class="ModuleScript" referent="7">
+      <Item class="ModuleScript" referent="8">
         <Properties>
           <string name="Name">CardboardWorld</string>
           <string name="Source"><![CDATA[local TweenService = game:GetService("TweenService")
@@ -816,7 +855,822 @@ return Cardboard
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="8">
+      <Item class="ModuleScript" referent="9">
+        <Properties>
+          <string name="Name">Cinematic</string>
+          <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+
+local StickmanActor = require(script.StickmanActor)
+local CinematicWorld = require(script.CinematicWorld)
+
+local Cinematic = {}
+
+local deps = {}
+local cinRemote
+local folder
+local world
+local actors = {}
+local skipped = {}
+local conveyorConnection = nil
+local flickerConnection = nil
+local rumbleSound = nil
+
+local ACCENTS = {
+	Color3.fromRGB(220, 70, 60),
+	Color3.fromRGB(70, 130, 230),
+	Color3.fromRGB(230, 200, 60),
+	Color3.fromRGB(160, 90, 220),
+	Color3.fromRGB(80, 200, 130),
+}
+
+local function sound(parent, id, pitch, volume, looped, distance)
+	local s = Instance.new("Sound")
+	s.SoundId = id
+	s.PlaybackSpeed = pitch or 1
+	s.Volume = volume or 1
+	s.Looped = looped or false
+	s.RollOffMaxDistance = distance or 200
+	s.Parent = parent
+	return s
+end
+
+local function fire(player, kind, extra)
+	cinRemote:FireClient(player, kind, extra)
+end
+
+local function addSoundCues()
+	local rain = sound(folder:FindFirstChild("Pluie"), "rbxasset://sounds/impact_water.mp3", 0.5, 0.6, true, 300)
+	rain:Play()
+	local chime = sound(folder:FindFirstChild("PorteAuto"), "rbxasset://sounds/electronicpingshort.wav", 1.2, 0.8, false, 120)
+	world.chimeSound = chime
+	local beep = sound(folder:FindFirstChild("Caisse"), "rbxasset://sounds/button.wav", 1, 1, false, 80)
+	world.beepSound = beep
+	rumbleSound = sound(folder:FindFirstChild("PlafondMagasin"), "rbxasset://sounds/bass.wav", 0.4, 0, true, 300)
+	world.rumbleSound = rumbleSound
+end
+
+local function startConveyor()
+	conveyorConnection = game:GetService("RunService").Heartbeat:Connect(function(dt)
+		for _, stripe in world.beltStripes do
+			local x = stripe.Position.X + dt * 2.2
+			if x > world.belt.Position.X + 6 then
+				x -= 12
+			end
+			stripe.Position = Vector3.new(x, stripe.Position.Y, stripe.Position.Z)
+		end
+		for _, product in world.beltProducts do
+			local x = product.Position.X + dt * 2.2
+			if x > world.belt.Position.X + 5.5 then
+				x = world.belt.Position.X - 5.5
+			end
+			product.Position = Vector3.new(x, product.Position.Y, product.Position.Z)
+		end
+	end)
+end
+
+local function stopConveyor()
+	if conveyorConnection then
+		conveyorConnection:Disconnect()
+		conveyorConnection = nil
+	end
+end
+
+local function startFlicker(hard)
+	flickerConnection = game:GetService("RunService").Heartbeat:Connect(function()
+		if math.random() < (hard and 0.5 or 0.15) then
+			for _, entry in world.storeLights do
+				entry.light.Enabled = not entry.light.Enabled
+			end
+		end
+	end)
+end
+
+local function stopFlicker()
+	if flickerConnection then
+		flickerConnection:Disconnect()
+		flickerConnection = nil
+	end
+end
+
+local function lightsOut()
+	stopFlicker()
+	for _, entry in world.storeLights do
+		entry.light.Enabled = false
+		entry.neon.Transparency = 1
+	end
+end
+
+local function finish(player, fast)
+	local character = player.Character
+	if character then
+		for _, descendant in character:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				descendant.Transparency = 0
+			end
+		end
+		local root = character:FindFirstChild("HumanoidRootPart")
+		if root then
+			root.Anchored = false
+		end
+		local gameplaySpawn = deps.getGameplaySpawn and deps.getGameplaySpawn() or world.wakeSpawn
+		character:PivotTo(CFrame.new(gameplaySpawn + Vector3.new(0, 1, 0)))
+	end
+	lightsOut()
+	stopConveyor()
+	if rumbleSound then
+		rumbleSound:Stop()
+	end
+	if world.wakeLight then
+		world.wakeLight.Brightness = 0.9
+	end
+	if world.shadow then
+		world.shadow:PivotTo(world.shadowHome)
+	end
+	player:SetAttribute("InCinematic", false)
+	player:SetAttribute("CinematicDone", true)
+	fire(player, "CINE_END")
+end
+
+function Cinematic.Play(player)
+	if player:GetAttribute("CinematicDone") or player:GetAttribute("InCinematic") then
+		return
+	end
+	player:SetAttribute("InCinematic", true)
+	skipped[player] = false
+
+	local character = player.Character or player.CharacterAdded:Wait()
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root then
+		root.Anchored = true
+	end
+	for _, descendant in character:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			descendant.Transparency = 1
+		end
+	end
+
+	fire(player, "CINE_START")
+
+	local function skippedNow()
+		return skipped[player]
+	end
+
+	local function waitBeat(t)
+		local elapsed = 0
+		while elapsed < t do
+			if skippedNow() then
+				return false
+			end
+			local step = math.min(0.1, t - elapsed)
+			task.wait(step)
+			elapsed += step
+		end
+		return not skippedNow()
+	end
+
+	local function shot(id, duration)
+		if not waitBeat(duration) then
+			return false
+		end
+		return true
+	end
+
+	fire(player, "SHOT", 1)
+	waitBeat(5)
+	if not skippedNow() then
+		for _, entry in world.doorPanels do
+			TweenService:Create(entry.panel, TweenInfo.new(1.4, Enum.EasingStyle.Quad), {
+				CFrame = entry.panel.CFrame * CFrame.new(entry.openOffset, 0, 0),
+			}):Play()
+		end
+		world.chimeSound:Play()
+	end
+	if not shot(1, 4) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 2)
+	for i, actor in actors do
+		local path = {
+			world.actorsSpawn[i],
+			Vector3.new(world.actorsSpawn[i].X, world.actorsSpawn[i].Y, world.actorsSpawn[i].Z - 26),
+			Vector3.new(world.actorsSpawn[i].X * 0.2, world.actorsSpawn[i].Y, world.actorsSpawn[i].Z - 34),
+			Vector3.new(world.actorsSpawn[i].X * 0.2, world.actorsSpawn[i].Y, world.actorsSpawn[i].Z - 44),
+		}
+		StickmanActor.Walk(actor, path, 6.5)
+	end
+	if not shot(2, 7) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 3)
+	for i, actor in actors do
+		local target
+		if i == 1 then
+			target = Vector3.new(world.drinkSpot.X - 1.6, 0, world.drinkSpot.Z + 2.5)
+		elseif i == 2 then
+			target = Vector3.new(world.flashlightSpot.X - 1.6, 0, world.flashlightSpot.Z + 2.5)
+		elseif i == 3 then
+			target = Vector3.new(world.actorsSpawn[1].X + 22, 0, world.drinkSpot.Z - 4)
+		elseif i == 4 then
+			target = Vector3.new(world.drinkSpot.X + 1, 0, world.drinkSpot.Z - 8)
+		else
+			target = Vector3.new(world.flashlightSpot.X + 2, 0, world.flashlightSpot.Z - 8)
+		end
+		target = Vector3.new(target.X, world.actorsSpawn[i].Y, target.Z)
+		StickmanActor.Walk(actor, { target }, 5)
+	end
+	if not shot(3, 5) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 4)
+	StickmanActor.Face(actors[1], world.drinkSpot)
+	StickmanActor.Reach(actors[1], "D", 95)
+	local drink = Instance.new("Part")
+	drink.Shape = Enum.PartType.Cylinder
+	drink.Size = Vector3.new(1.1, 0.6, 0.6)
+	drink.Color = Color3.fromRGB(200, 70, 60)
+	drink.Material = Enum.Material.SmoothPlastic
+	drink.CFrame = CFrame.new(world.drinkSpot) * CFrame.Angles(0, 0, math.rad(90))
+	drink.Parent = folder
+	task.delay(0.6, function()
+		StickmanActor.Grab(actors[1], drink, "D")
+	end)
+	StickmanActor.Face(actors[2], world.flashlightSpot)
+	StickmanActor.Reach(actors[2], "G", 95)
+	local flashlight = Instance.new("Part")
+	flashlight.Size = Vector3.new(1.7, 0.55, 0.55)
+	flashlight.Color = Color3.fromRGB(70, 70, 75)
+	flashlight.Material = Enum.Material.SmoothPlastic
+	flashlight.CFrame = CFrame.new(world.flashlightSpot)
+	flashlight.Parent = folder
+	task.delay(0.9, function()
+		StickmanActor.Grab(actors[2], flashlight, "G")
+	end)
+	if not shot(4, 5.5) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 5)
+	for i, actor in actors do
+		local lineX = 20 + (i - 1) * 2
+		StickmanActor.Walk(actor, { Vector3.new(world.actorsSpawn[1].X + lineX, world.actorsSpawn[i].Y, world.actorsSpawn[1].Z - 52) }, 5.5)
+	end
+	startConveyor()
+	if not shot(5, 7) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 6)
+	for _, actor in actors do
+		StickmanActor.Face(actor, world.belt.Position)
+	end
+	world.registerLabel.Text = "ARTICLES : 5"
+	task.delay(1.2, function()
+		world.registerLabel.Text = "TOTAL : 12.99"
+		world.beepSound:Play()
+	end)
+	task.delay(2.4, function()
+		startFlicker(false)
+		for i = 1, 6 do
+			world.registerLabel.Text = (i % 2 == 0) and "###@@!!" or "!?##0x5"
+			task.wait(0.25)
+		end
+	end)
+	if not shot(6, 4) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 7)
+	rumbleSound:Play()
+	TweenService:Create(rumbleSound, TweenInfo.new(4), { Volume = 0.5 }):Play()
+	for _, item in world.floatItems do
+		TweenService:Create(item, TweenInfo.new(2.6, Enum.EasingStyle.Sine), {
+			CFrame = item.CFrame * CFrame.new(0, 4.5, 0) * CFrame.Angles(math.rad(120), math.rad(50), math.rad(20)),
+		}):Play()
+	end
+	if not shot(7, 3) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 8)
+	if not shot(8, 3) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 9)
+	startFlicker(true)
+	for i, paper in world.papers do
+		TweenService:Create(paper, TweenInfo.new(1.8 + i * 0.15, Enum.EasingStyle.Sine), {
+			CFrame = paper.CFrame * CFrame.new(math.random(-2, 2), 4 + i * 0.8, math.random(-2, 2)) * CFrame.Angles(math.rad(90), math.rad(160), math.rad(30)),
+		}):Play()
+	end
+	if not shot(9, 3) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 10)
+	for _, actor in actors do
+		StickmanActor.Wobble(actor, 3, 0.07)
+	end
+	if not shot(10, 3) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 11)
+	TweenService:Create(rumbleSound, TweenInfo.new(1.5), { Volume = 1.4 }):Play()
+	task.delay(1.8, function()
+		lightsOut()
+		stopConveyor()
+		world.registerLabel.Text = "ERR0R"
+		for _, actor in actors do
+			StickmanActor.Collapse(actor)
+		end
+	end)
+	if not shot(11, 4) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 12)
+	if rumbleSound then
+		rumbleSound:Stop()
+	end
+	task.delay(1, function()
+		if character then
+			character:PivotTo(CFrame.new(world.wakeSpawn) * CFrame.Angles(0, math.rad(180), 0))
+		end
+		local creak = sound(folder:FindFirstChild("SolCarton"), "rbxasset://sounds/bass.wav", 1.9, 0.5, false, 120)
+		creak:Play()
+		task.delay(1.2, function()
+			creak:Play()
+		end)
+	end)
+	if not shot(12, 5) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 13)
+	TweenService:Create(world.wakeLight, TweenInfo.new(4), { Brightness = 0.9 }):Play()
+	task.delay(6, function()
+		if skippedNow() then
+			return
+		end
+		world.stepsSound:Play()
+		task.delay(0.9, function()
+			world.stepsSound:Play()
+		end)
+		TweenService:Create(world.shadow, TweenInfo.new(2.4, Enum.EasingStyle.Linear), { CFrame = world.shadowGoal }):Play()
+	end)
+	if not shot(13, 12) then
+		finish(player, true)
+		return
+	end
+
+	fire(player, "SHOT", 14)
+	if not shot(14, 5) then
+		finish(player, true)
+		return
+	end
+
+	finish(player, false)
+end
+
+function Cinematic.Skip(player)
+	if player:GetAttribute("InCinematic") then
+		skipped[player] = true
+	end
+end
+
+function Cinematic.Init(remotesFolder, dependencies)
+	deps = dependencies or {}
+	cinRemote = Instance.new("RemoteEvent")
+	cinRemote.Name = "CinEvent"
+	cinRemote.Parent = remotesFolder
+
+	cinRemote.OnServerEvent:Connect(function(player, kind)
+		if kind == "SKIP" then
+			Cinematic.Skip(player)
+		end
+	end)
+
+	folder = Instance.new("Folder")
+	folder.Name = "Cinematique"
+	folder.Parent = workspace
+
+	world = CinematicWorld.Build(folder)
+	addSoundCues()
+
+	for i, accent in ACCENTS do
+		table.insert(actors, StickmanActor.Build(folder, world.actorsSpawn[i], accent))
+	end
+	for _, actor in actors do
+		StickmanActor.Idle(actor)
+	end
+
+	Cinematic.world = world
+end
+
+return Cinematic
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="10">
+        <Properties>
+          <string name="Name">CinematicWorld</string>
+          <string name="Source"><![CDATA[local CinematicWorld = {}
+
+local ORIGIN = Vector3.new(0, 1500, 0)
+local WAKE = Vector3.new(600, 0, 0)
+
+local C = {
+	wall = Color3.fromRGB(186, 148, 102),
+	flap = Color3.fromRGB(168, 130, 88),
+	tape = Color3.fromRGB(138, 136, 130),
+	box = Color3.fromRGB(178, 140, 98),
+}
+
+local function part(props, parent)
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Material = Enum.Material.SmoothPlastic
+	for key, value in props do
+		p[key] = value
+	end
+	p.Parent = parent
+	return p
+end
+
+local function anchor(folder, name, from, to)
+	part({ Name = name .. "From", Size = Vector3.new(0.5, 0.5, 0.5), Transparency = 1, CanCollide = false, CanQuery = false, CanTouch = false, CFrame = from }, folder)
+	part({ Name = name .. "To", Size = Vector3.new(0.5, 0.5, 0.5), Transparency = 1, CanCollide = false, CanQuery = false, CanTouch = false, CFrame = to }, folder)
+end
+
+local function textPlate(parent, cframe, size, text, textColor, font, bgTransparency)
+	local plate = part({ Size = size, CFrame = cframe, Color = Color3.fromRGB(235, 233, 228), Transparency = bgTransparency or 0 }, parent)
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 30
+	gui.Parent = plate
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Font = font or Enum.Font.GothamBold
+	label.TextScaled = true
+	label.TextColor3 = textColor or Color3.fromRGB(40, 40, 40)
+	label.Text = text
+	label.Parent = gui
+	return plate, label
+end
+
+local function rainEmitter(parent, cframe, size, rate, speed)
+	local holder = part({ Name = "Pluie", Size = size, CFrame = cframe, Transparency = 1, CanCollide = false, CanQuery = false }, parent)
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Rate = rate
+	emitter.Lifetime = NumberRange.new(1, 1.5)
+	emitter.Speed = NumberRange.new(speed)
+	emitter.EmissionDirection = Enum.NormalId.Bottom
+	emitter.Acceleration = Vector3.new(0, -30, 0)
+	emitter.Size = NumberSequence.new(0.12)
+	emitter.Transparency = NumberSequence.new(0.55)
+	emitter.Color = ColorSequence.new(Color3.fromRGB(180, 200, 230))
+	emitter.Parent = holder
+	return holder
+end
+
+local function stickmanDoodle(parent, cframe)
+	local group = Instance.new("Model")
+	group.Name = "DoodleStickman"
+	local ink = Color3.fromRGB(25, 22, 18)
+	local function stroke(size, offset, rotation)
+		part({
+			Name = "Trait",
+			Size = size,
+			CFrame = cframe * offset * (rotation or CFrame.new()),
+			Color = ink,
+		}, group)
+	end
+	stroke(Vector3.new(0.15, 1.6, 0.1), CFrame.new(0, 0, 0.02))
+	stroke(Vector3.new(1.2, 0.15, 0.1), CFrame.new(0, 0.5, 0.02), CFrame.Angles(0, 0, math.rad(-20)))
+	stroke(Vector3.new(1.2, 0.15, 0.1), CFrame.new(0, 0.5, 0.02), CFrame.Angles(0, 0, math.rad(20)))
+	stroke(Vector3.new(0.15, 1.1, 0.1), CFrame.new(-0.3, -1.3, 0.02), CFrame.Angles(0, 0, math.rad(12)))
+	stroke(Vector3.new(0.15, 1.1, 0.1), CFrame.new(0.3, -1.3, 0.02), CFrame.Angles(0, 0, math.rad(-12)))
+	stroke(Vector3.new(0.8, 0.8, 0.1), CFrame.new(0, 1.15, 0.02))
+	group.Parent = parent
+end
+
+function CinematicWorld.Build(folder)
+	folder:ClearAllChildren()
+	local world = { floatItems = {}, papers = {}, storeLights = {}, actorsSpawn = {} }
+
+	local base = ORIGIN
+
+	local function P(props)
+		return part(props, folder)
+	end
+
+	local function ground(cx, cz, w, d, color, reflectance)
+		P({ Name = "Sol", Size = Vector3.new(w, 2, d), CFrame = CFrame.new(base.X + cx, base.Y - 1, base.Z + cz), Color = color, Reflectance = reflectance or 0 })
+	end
+
+	ground(0, 4, 240, 130, Color3.fromRGB(28, 28, 32), 0.18)
+	for i = 0, 9 do
+		P({ Name = "Marquage", Size = Vector3.new(6, 0.1, 0.5), CFrame = CFrame.new(base.X - 90 + i * 20, base.Y + 0.06, base.Z + 4), Color = Color3.fromRGB(200, 200, 190) })
+	end
+	ground(0, -25, 240, 12, Color3.fromRGB(66, 66, 72))
+	ground(0, 34, 240, 10, Color3.fromRGB(66, 66, 72))
+
+	for _, x in { -70, -25, 25, 70 } do
+		P({ Name = "Lampadaire", Size = Vector3.new(0.8, 18, 0.8), CFrame = CFrame.new(base.X + x, base.Y + 9, base.Z - 20), Color = Color3.fromRGB(45, 45, 50) })
+		local head = P({ Name = "LampeRue", Size = Vector3.new(2.4, 0.6, 1.4), CFrame = CFrame.new(base.X + x, base.Y + 18, base.Z - 20), Color = Color3.fromRGB(255, 240, 200), Material = Enum.Material.Neon })
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(255, 220, 160)
+		light.Brightness = 2
+		light.Range = 45
+		light.Parent = head
+	end
+
+	for _, info in { { -45, Color3.fromRGB(60, 40, 45) }, { 5, Color3.fromRGB(35, 45, 60) }, { 55, Color3.fromRGB(40, 40, 42) } } do
+		local carX, carColor = info[1], info[2]
+		local body = P({ Name = "Voiture", Size = Vector3.new(9, 2.6, 4.4), CFrame = CFrame.new(base.X + carX, base.Y + 2.3, base.Z + 14), Color = carColor, Reflectance = 0.25 })
+		P({ Name = "Cabine", Size = Vector3.new(4.6, 1.8, 4), CFrame = body.CFrame * CFrame.new(-0.4, 2, 0), Color = carColor, Reflectance = 0.25 })
+		P({ Name = "Vitre", Size = Vector3.new(4, 1.2, 4.1), CFrame = body.CFrame * CFrame.new(-0.4, 2, 0), Color = Color3.fromRGB(120, 150, 180), Material = Enum.Material.Glass, Transparency = 0.4 })
+		for _, w in { -2.8, 2.8 } do
+			local wheel = Instance.new("Part")
+			wheel.Shape = Enum.PartType.Cylinder
+			wheel.Size = Vector3.new(0.6, 1.6, 1.6)
+			wheel.Color = Color3.fromRGB(15, 15, 15)
+			wheel.Anchored = true
+			wheel.CFrame = body.CFrame * CFrame.new(w, -1.3, 0) * CFrame.Angles(0, 0, math.rad(90))
+			wheel.Parent = folder
+		end
+	end
+
+	P({ Name = "MagasinFacade", Size = Vector3.new(14, 22, 2), CFrame = CFrame.new(base.X - 34, base.Y + 11, base.Z - 30), Color = Color3.fromRGB(92, 88, 98) })
+	P({ Name = "MagasinFacade", Size = Vector3.new(14, 22, 2), CFrame = CFrame.new(base.X + 34, base.Y + 11, base.Z - 30), Color = Color3.fromRGB(92, 88, 98) })
+	P({ Name = "MagasinFacade", Size = Vector3.new(64, 10, 2), CFrame = CFrame.new(base.X, base.Y + 17, base.Z - 30), Color = Color3.fromRGB(92, 88, 98) })
+	P({ Name = "MagasinFacade", Size = Vector3.new(18, 4, 2), CFrame = CFrame.new(base.X, base.Y + 2, base.Z - 30), Color = Color3.fromRGB(92, 88, 98) })
+	for _, x in { -17, 17 } do
+		P({ Name = "Vitrine", Size = Vector3.new(22, 12, 0.4), CFrame = CFrame.new(base.X + x, base.Y + 8, base.Z - 30), Color = Color3.fromRGB(170, 200, 220), Material = Enum.Material.Glass, Transparency = 0.45 })
+	end
+
+	local sign = P({ Name = "Enseigne", Size = Vector3.new(18, 4, 0.5), CFrame = CFrame.new(base.X, base.Y + 19.5, base.Z - 28.6), Color = Color3.fromRGB(30, 30, 35) })
+	textPlate(folder, sign.CFrame, sign.Size, "MART", Color3.fromRGB(255, 90, 90), Enum.Font.GothamBlack, 1)
+	local signLight = Instance.new("PointLight")
+	signLight.Color = Color3.fromRGB(255, 120, 120)
+	signLight.Brightness = 2
+	signLight.Range = 22
+	signLight.Parent = sign
+
+	world.doorPanels = {}
+	for _, x in { -2, 2 } do
+		local panel = P({ Name = "PorteAuto", Size = Vector3.new(3.8, 8, 0.3), CFrame = CFrame.new(base.X + x, base.Y + 4, base.Z - 30), Color = Color3.fromRGB(180, 210, 230), Material = Enum.Material.Glass, Transparency = 0.35 })
+		table.insert(world.doorPanels, { panel = panel, closedX = base.X + x, openOffset = x < 0 and -4.4 or 4.4 })
+	end
+
+	ground(0, -52, 80, 44, Color3.fromRGB(216, 213, 206))
+	P({ Name = "PlafondMagasin", Size = Vector3.new(80, 1, 44), CFrame = CFrame.new(base.X, base.Y + 15, base.Z - 52), Color = Color3.fromRGB(120, 118, 112) })
+	for _, x in { -27, -9, 9, 27 } do
+		local strip = P({ Name = "Neon", Size = Vector3.new(1.6, 0.25, 36), CFrame = CFrame.new(base.X + x, base.Y + 14.4, base.Z - 52), Color = Color3.fromRGB(255, 255, 250), Material = Enum.Material.Neon })
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(250, 250, 240)
+		light.Brightness = 1.1
+		light.Range = 38
+		light.Parent = strip
+		table.insert(world.storeLights, { light = light, neon = strip })
+	end
+
+	P({ Name = "MurFond", Size = Vector3.new(80, 16, 2), CFrame = CFrame.new(base.X, base.Y + 8, base.Z - 73), Color = Color3.fromRGB(100, 98, 94) })
+	for _, x in { -52, -34, 34, 52 } do
+		P({ Name = "MurCote", Size = Vector3.new(2, 16, 44), CFrame = CFrame.new(base.X + x, base.Y + 8, base.Z - 52), Color = Color3.fromRGB(100, 98, 94) })
+	end
+
+	local rng = Random.new()
+	for _, aisleX in { -20, 0, 20 } do
+		P({ Name = "RayonDos", Size = Vector3.new(1.2, 8, 26), CFrame = CFrame.new(base.X + aisleX, base.Y + 4, base.Z - 52), Color = Color3.fromRGB(150, 152, 158) })
+		for _, shelfY in { 1.2, 3.4, 5.6, 7.8 } do
+			for _, side in { -1, 1 } do
+				P({ Name = "Etagere", Size = Vector3.new(2.4, 0.15, 26), CFrame = CFrame.new(base.X + aisleX + side * 1.8, base.Y + shelfY, base.Z - 52), Color = Color3.fromRGB(190, 192, 198) })
+				for i = 1, 7 do
+					local product = P({
+						Name = "Produit",
+						Size = Vector3.new(rng:NextNumber(0.7, 1.2), rng:NextNumber(0.7, 1.3), rng:NextNumber(0.7, 1.2)),
+						CFrame = CFrame.new(base.X + aisleX + side * 1.8, base.Y + shelfY + 0.7, base.Z - 62 + i * 3.2) * CFrame.Angles(0, rng:NextNumber(0, math.pi), 0),
+						Color = Color3.fromRGB(rng:NextInteger(120, 255), rng:NextInteger(90, 200), rng:NextInteger(80, 180)),
+					})
+					if #world.floatItems < 6 and rng:NextNumber() < 0.25 then
+						table.insert(world.floatItems, product)
+					end
+				end
+				if shelfY < 6 then
+					textPlate(folder, CFrame.new(base.X + aisleX + side * 3.1, base.Y + shelfY + 0.5, base.Z - 52) * CFrame.Angles(0, side * math.rad(90), 0), Vector3.new(0.1, 0.7, 1.4), "1.99", Color3.fromRGB(180, 40, 40))
+				end
+			end
+		end
+	end
+
+	for _, fx in { -10, 10 } do
+		P({ Name = "Frigidaire", Size = Vector3.new(9, 10, 2), CFrame = CFrame.new(base.X + fx, base.Y + 5, base.Z - 71.8), Color = Color3.fromRGB(55, 58, 64) })
+		local fridgeGlass = P({ Name = "FrigioVitre", Size = Vector3.new(8, 8.4, 0.2), CFrame = CFrame.new(base.X + fx, base.Y + 5, base.Z - 70.6), Color = Color3.fromRGB(160, 200, 220), Material = Enum.Material.Glass, Transparency = 0.35 })
+		local fridgeLight = Instance.new("PointLight")
+		fridgeLight.Color = Color3.fromRGB(220, 235, 255)
+		fridgeLight.Brightness = 1
+		fridgeLight.Range = 14
+		fridgeLight.Parent = fridgeGlass
+		for i = 1, 6 do
+			P({
+				Name = "Boisson",
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(1.4, 0.7, 0.7),
+				CFrame = CFrame.new(base.X + fx - 3 + i * 1.2, base.Y + 3 + (i % 2) * 2.2, base.Z - 71) * CFrame.Angles(0, 0, math.rad(90)),
+				Color = Color3.fromRGB(rng:NextInteger(80, 220), rng:NextInteger(60, 160), rng:NextInteger(60, 200)),
+			})
+		end
+	end
+
+	P({ Name = "Comptoir", Size = Vector3.new(16, 3.4, 5), CFrame = CFrame.new(base.X + 34, base.Y + 1.7, base.Z - 46), Color = Color3.fromRGB(120, 100, 80) })
+	world.belt = P({ Name = "Tapis", Size = Vector3.new(12, 0.5, 3), CFrame = CFrame.new(base.X + 30, base.Y + 3.7, base.Z - 46), Color = Color3.fromRGB(35, 35, 38) })
+	world.beltStripes = {}
+	for i = 1, 6 do
+		local stripe = P({ Name = "BandeTapis", Size = Vector3.new(0.9, 0.55, 2.9), CFrame = CFrame.new(base.X + 24.5 + i * 2, base.Y + 3.72, base.Z - 46), Color = Color3.fromRGB(230, 200, 60) })
+		table.insert(world.beltStripes, stripe)
+	end
+	world.beltProducts = {}
+	for i, color in { Color3.fromRGB(200, 80, 70), Color3.fromRGB(90, 140, 220), Color3.fromRGB(120, 200, 110) } do
+		local product = P({ Name = "ProduitTapis", Size = Vector3.new(1.2, 1.2, 1.2), CFrame = CFrame.new(base.X + 26 + i * 2, base.Y + 4.6, base.Z - 46), Color = color })
+		table.insert(world.beltProducts, product)
+	end
+
+	local register = P({ Name = "Caisse", Size = Vector3.new(3, 4, 3), CFrame = CFrame.new(base.X + 41, base.Y + 2, base.Z - 46), Color = Color3.fromRGB(60, 62, 68) })
+	local screen = P({ Name = "EcranCaisse", Size = Vector3.new(2.8, 1.9, 0.2), CFrame = register.CFrame * CFrame.new(0, 2.6, -0.4) * CFrame.Angles(math.rad(-25), math.rad(180), 0), Color = Color3.fromRGB(10, 12, 10) })
+	local screenGui = Instance.new("SurfaceGui")
+	screenGui.Face = Enum.NormalId.Front
+	screenGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	screenGui.PixelsPerStud = 40
+	screenGui.Parent = screen
+	local screenLabel = Instance.new("TextLabel")
+	screenLabel.Size = UDim2.fromScale(1, 1)
+	screenLabel.BackgroundTransparency = 1
+	screenLabel.Font = Enum.Font.Code
+	screenLabel.TextScaled = true
+	screenLabel.TextColor3 = Color3.fromRGB(120, 255, 130)
+	screenLabel.Text = " > "
+	screenLabel.Parent = screenGui
+	world.registerLabel = screenLabel
+
+	for i = 1, 6 do
+		local paper = P({
+			Name = "Papier",
+			Size = Vector3.new(1.1, 0.06, 1.5),
+			CFrame = CFrame.new(base.X + 26 + rng:NextNumber(0, 14), base.Y + 0.15, base.Z - 46 + rng:NextNumber(-3, 3)) * CFrame.Angles(0, rng:NextNumber(0, math.pi), 0),
+			Color = Color3.fromRGB(235, 235, 230),
+		})
+		table.insert(world.papers, paper)
+	end
+
+	for i = 1, 4 do
+		P({ Name = "Paniers", Size = Vector3.new(2.6, 0.5, 2), CFrame = CFrame.new(base.X - 36, base.Y + 0.5 + i * 0.55, base.Z - 40) * CFrame.Angles(0, math.rad(i * 6), 0), Color = Color3.fromRGB(180, 60, 60) })
+	end
+
+	world.drinkSpot = Vector3.new(base.X + 1.4, base.Y + 4.2, base.Z - 50)
+	world.flashlightSpot = Vector3.new(base.X - 18.4, base.Y + 4.2, base.Z - 50)
+	for i = 1, 5 do
+		table.insert(world.actorsSpawn, Vector3.new(base.X - 8 + i * 3.5, base.Y, base.Z + 10))
+	end
+	table.insert(world.actorsSpawn, 1, Vector3.new(base.X - 8, base.Y, base.Z + 10))
+
+	anchor(folder, "CinShot1", CFrame.lookAt(base + Vector3.new(-16, 17, 74), base + Vector3.new(0, 8, -30)), CFrame.lookAt(base + Vector3.new(-4, 7.5, 26), base + Vector3.new(0, 6, -30)))
+	anchor(folder, "CinShot2", CFrame.lookAt(base + Vector3.new(0, 6, -14), base + Vector3.new(0, 4, -40)), CFrame.lookAt(base + Vector3.new(0, 5.5, -40), base + Vector3.new(0, 4, -60)))
+	anchor(folder, "CinShot3", CFrame.lookAt(base + Vector3.new(0, 1.4, -44), base + Vector3.new(0, 4, -58)), CFrame.lookAt(base + Vector3.new(0, 2, -46), base + Vector3.new(0, 3.5, -60)))
+	anchor(folder, "CinShot4", CFrame.lookAt(base + Vector3.new(3.5, 4.6, -47), base + Vector3.new(0.5, 3.8, -50)), CFrame.lookAt(base + Vector3.new(2.8, 4.3, -47.5), base + Vector3.new(0.8, 3.6, -50.5)))
+	anchor(folder, "CinShot5", CFrame.lookAt(base + Vector3.new(24, 5.5, -38), base + Vector3.new(31, 3.5, -46)), CFrame.lookAt(base + Vector3.new(26, 4.5, -41), base + Vector3.new(32, 3.5, -46)))
+	anchor(folder, "CinShot6", CFrame.lookAt(base + Vector3.new(37.5, 5.5, -41.5), base + Vector3.new(41, 4.8, -46)), CFrame.lookAt(base + Vector3.new(38.5, 5.2, -42.5), base + Vector3.new(41, 4.8, -46)))
+	anchor(folder, "CinShot7", CFrame.lookAt(base + Vector3.new(17, 6, -49), base + Vector3.new(21, 4.5, -55)), CFrame.lookAt(base + Vector3.new(16.5, 5.6, -49.5), base + Vector3.new(21, 5, -55)))
+	anchor(folder, "CinShot8", CFrame.lookAt(base + Vector3.new(22.5, 5.2, -43.5), base + Vector3.new(24, 4.2, -46)), CFrame.lookAt(base + Vector3.new(22.2, 5, -43.2), base + Vector3.new(24, 4.2, -46)))
+	anchor(folder, "CinShot9", CFrame.lookAt(base + Vector3.new(-30, 13, -36), base + Vector3.new(5, 4, -50)), CFrame.lookAt(base + Vector3.new(-29, 12.4, -37), base + Vector3.new(5, 4, -50)))
+	anchor(folder, "CinShot10", CFrame.lookAt(base + Vector3.new(27, 1.1, -41), base + Vector3.new(24, 2.8, -46)), CFrame.lookAt(base + Vector3.new(27.4, 1.2, -41.4), base + Vector3.new(24, 2.8, -46)))
+	anchor(folder, "CinShot11", CFrame.lookAt(base + Vector3.new(-28, 15, -33), base + Vector3.new(10, 3, -52)), CFrame.lookAt(base + Vector3.new(-27.5, 14.6, -33.5), base + Vector3.new(10, 3, -52)))
+	anchor(folder, "CinShot12", CFrame.lookAt(base + Vector3.new(-28, 15, -33), base + Vector3.new(10, 3, -52)), CFrame.lookAt(base + Vector3.new(-28, 15, -33), base + Vector3.new(10, 3, -52)))
+
+	rainEmitter(folder, CFrame.new(base + Vector3.new(0, 70, 4)), Vector3.new(240, 2, 130), 900, 60)
+
+	local wakeBase = base + WAKE
+	local function WP(props)
+		props.CFrame = props.CFrame
+		return part(props, folder)
+	end
+	local function wakeC(x, y, z)
+		return CFrame.new(wakeBase.X + x, wakeBase.Y + y, wakeBase.Z + z)
+	end
+
+	WP({ Name = "SolCarton", Size = Vector3.new(124, 2, 94), CFrame = wakeC(0, -1, 0), Color = C.box })
+	WP({ Name = "PlafondCarton", Size = Vector3.new(124, 2, 94), CFrame = wakeC(0, 46, 0), Color = C.flap })
+
+	local wallH = 45
+	WP({ Name = "MurC", Size = Vector3.new(124, wallH, 2), CFrame = wakeC(0, wallH / 2, 45), Color = C.wall })
+	WP({ Name = "MurC", Size = Vector3.new(2, wallH, 94), CFrame = wakeC(-62, wallH / 2, 0), Color = C.wall })
+	WP({ Name = "MurC", Size = Vector3.new(2, wallH, 94), CFrame = wakeC(62, wallH / 2, 0), Color = C.wall })
+	WP({ Name = "MurC", Size = Vector3.new(2, wallH, 32), CFrame = wakeC(0, wallH / 2, -45), Color = C.wall })
+	WP({ Name = "MurC", Size = Vector3.new(62, wallH, 2), CFrame = wakeC(30, wallH / 2, -45), Color = C.wall })
+	WP({ Name = "MurC", Size = Vector3.new(32, 9, 2), CFrame = wakeC(-40, wallH - 4.5, -45), Color = C.wall })
+	WP({ Name = "MurC", Size = Vector3.new(32, 4, 2), CFrame = wakeC(-40, 2, -45), Color = C.wall })
+	WP({ Name = "MurC", Size = Vector3.new(2, 23, 2), CFrame = wakeC(-55, 17, -45), Color = C.wall })
+
+	WP({ Name = "ChassisFenetre", Size = Vector3.new(44, 2, 3), CFrame = wakeC(-40, 32.5, -45), Color = C.flap })
+	WP({ Name = "ChassisFenetre", Size = Vector3.new(44, 2, 3), CFrame = wakeC(-40, 7.5, -45), Color = C.flap })
+	WP({ Name = "ChassisFenetre", Size = Vector3.new(3, 26, 3), CFrame = wakeC(-61, 20, -45), Color = C.flap })
+	WP({ Name = "ChassisFenetre", Size = Vector3.new(3, 26, 3), CFrame = wakeC(-19, 20, -45), Color = C.flap })
+	WP({ Name = "VitreFenetre", Size = Vector3.new(42, 25, 0.4), CFrame = wakeC(-40, 20, -45), Color = Color3.fromRGB(150, 175, 200), Material = Enum.Material.Glass, Transparency = 0.3, Reflectance = 0.08 })
+
+	WP({ Name = "DehorsSol", Size = Vector3.new(200, 2, 120), CFrame = wakeC(-40, -1, -140), Color = Color3.fromRGB(30, 32, 30) })
+	for _, tree in { { -70, -80 }, { -20, -95 }, { -45, -115 } } do
+		WP({ Name = "Arbre", Shape = Enum.PartType.Cylinder, Size = Vector3.new(26, 3, 3), CFrame = wakeC(tree[1], 13, tree[2]) * CFrame.Angles(0, 0, math.rad(90)), Color = Color3.fromRGB(18, 18, 20) })
+		WP({ Name = "Feuillage", Shape = Enum.PartType.Ball, Size = Vector3.new(14, 12, 14), CFrame = wakeC(tree[1], 28, tree[2]), Color = Color3.fromRGB(14, 16, 14) })
+	end
+	rainEmitter(folder, wakeC(-40, 55, -60), Vector3.new(90, 2, 80), 600, 55)
+
+	world.shadow = Instance.new("Model")
+	world.shadow.Name = "OmbreGeante"
+	local shadowColor = Color3.fromRGB(8, 8, 9)
+	part({ Name = "OmbreTete", Size = Vector3.new(9, 9, 1), CFrame = wakeC(-40, 33, -55), Color = shadowColor }, world.shadow)
+	part({ Name = "OmbreCorps", Size = Vector3.new(7, 15, 1), CFrame = wakeC(-40, 21, -55), Color = shadowColor }, world.shadow)
+	part({ Name = "OmbreJambeG", Size = Vector3.new(2.5, 14, 1), CFrame = wakeC(-42.5, 7, -55), Color = shadowColor }, world.shadow)
+	part({ Name = "OmbreJambeD", Size = Vector3.new(2.5, 14, 1), CFrame = wakeC(-37.5, 7, -55), Color = shadowColor }, world.shadow)
+	part({ Name = "OmbreBrasG", Size = Vector3.new(1.6, 12, 1), CFrame = wakeC(-45, 21, -55), Color = shadowColor }, world.shadow)
+	part({ Name = "OmbreBrasD", Size = Vector3.new(1.6, 12, 1), CFrame = wakeC(-35, 21, -55), Color = shadowColor }, world.shadow)
+	world.shadow.PrimaryPart = world.shadow:FindFirstChild("OmbreCorps")
+	world.shadow.Parent = folder
+	world.shadowHome = wakeC(-40, 0, -55)
+	world.shadowGoal = wakeC(-20, 0, -55)
+
+	WP({ Name = "PiedTable", Size = Vector3.new(11, 45, 11), CFrame = wakeC(40, 22.5, -18), Color = C.wall })
+	WP({ Name = "PlateauTable", Size = Vector3.new(50, 3, 34), CFrame = wakeC(40, 46, -18), Color = C.flap })
+	WP({ Name = "MontagneBoites1", Size = Vector3.new(18, 18, 18), CFrame = wakeC(-42, 9, 26), Color = C.box })
+	WP({ Name = "MontagneBoites2", Size = Vector3.new(15, 15, 15), CFrame = wakeC(-26, 7.5, 30), Color = C.box })
+	WP({ Name = "MontagneBoites3", Size = Vector3.new(12, 12, 12), CFrame = wakeC(-35, 33, 27), Color = C.flap })
+	WP({ Name = "Boite", Size = Vector3.new(6, 6, 6), CFrame = wakeC(20, 3, 30), Color = C.box })
+	WP({ Name = "Boite", Size = Vector3.new(5, 5, 5), CFrame = wakeC(26, 2.5, 34) * CFrame.Angles(0, math.rad(18), 0), Color = C.box })
+	WP({ Name = "EscalierCarton", Size = Vector3.new(8, 1.5, 6), CFrame = wakeC(50, 0.75, 10), Color = C.wall })
+	for i = 2, 6 do
+		WP({ Name = "EscalierCarton", Size = Vector3.new(8, 1.5 * i, 6), CFrame = wakeC(50, (1.5 * i) / 2, 10 + (i - 1) * 6), Color = C.wall })
+	end
+
+	for _, tapeSpot in { wakeC(-20, 38, 44.6), wakeC(10, 20, 44.6), wakeC(-55, 10, -43.4) } do
+		WP({ Name = "Scotch", Size = Vector3.new(3, 1.6, 0.3), CFrame = tapeSpot, Color = C.tape, Transparency = 0.3 })
+	end
+
+	stickmanDoodle(folder, wakeC(0, 30, 44.5) * CFrame.Angles(0, math.rad(180), 0))
+	stickmanDoodle(folder, wakeC(12, 28, 44.5) * CFrame.Angles(0, math.rad(180), 0))
+	stickmanDoodle(folder, wakeC(-70, 26, 10) * CFrame.Angles(0, math.rad(90), 0))
+	textPlate(folder, wakeC(6, 34, 44.5) * CFrame.Angles(0, math.rad(180), 0), Vector3.new(0.2, 4, 10), "NE PAS CRIER", Color3.fromRGB(25, 22, 18), Enum.Font.PatrickHand)
+	textPlate(folder, wakeC(-61.4, 26, -10) * CFrame.Angles(0, math.rad(-90), 0), Vector3.new(0.2, 3, 7), "ÉTAGE 7 ?", Color3.fromRGB(25, 22, 18), Enum.Font.PatrickHand)
+	textPlate(folder, wakeC(-30, 20, 44.5) * CFrame.Angles(0, math.rad(180), 0), Vector3.new(0.2, 3, 8), ">>> SORTIE", Color3.fromRGB(25, 22, 18), Enum.Font.PatrickHand)
+
+	world.wakeLight = Instance.new("PointLight")
+	world.wakeLight.Color = Color3.fromRGB(255, 230, 180)
+	world.wakeLight.Brightness = 0
+	world.wakeLight.Range = 90
+	world.wakeLight.Parent = WP({ Name = "LumiereReveil", Size = Vector3.new(1, 1, 1), Transparency = 1, CanCollide = false, CanQuery = false, CFrame = wakeC(0, 40, 0) })
+
+	local steps = Instance.new("Sound")
+	steps.SoundId = "rbxasset://sounds/bass.wav"
+	steps.PlaybackSpeed = 0.32
+	steps.Volume = 6
+	steps.RollOffMaxDistance = 400
+	steps.Parent = WP({ Name = "PasLourds", Size = Vector3.new(1, 1, 1), Transparency = 1, CanCollide = false, CanQuery = false, CFrame = wakeC(-40, 20, -44) })
+	world.stepsSound = steps
+
+	anchor(folder, "CinShot13", CFrame.lookAt(wakeBase + Vector3.new(4, 1.8, 24), wakeBase + Vector3.new(-10, 16, -45)), CFrame.lookAt(wakeBase + Vector3.new(2, 4.6, 27), wakeBase + Vector3.new(-10, 14, -45)))
+	anchor(folder, "CinShot14", CFrame.lookAt(wakeBase + Vector3.new(2, 4.6, 27), wakeBase + Vector3.new(-10, 14, -45)), CFrame.lookAt(wakeBase + Vector3.new(0, 4.8, 28), wakeBase + Vector3.new(-12, 13, -45)))
+
+	world.wakeSpawn = (wakeBase + Vector3.new(2, 3.5, 24))
+	world.streetSpawn = (base + Vector3.new(-8, 3, 14))
+
+	return world
+end
+
+return CinematicWorld
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="11">
         <Properties>
           <string name="Name">Progression</string>
           <string name="Source"><![CDATA[local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -902,7 +1756,7 @@ return Progression
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="9">
+      <Item class="ModuleScript" referent="12">
         <Properties>
           <string name="Name">Stickman</string>
           <string name="Source"><![CDATA[local PathfindingService = game:GetService("PathfindingService")
@@ -1280,19 +2134,278 @@ return Stickman
 ]]></string>
         </Properties>
       </Item>
+      <Item class="ModuleScript" referent="13">
+        <Properties>
+          <string name="Name">StickmanActor</string>
+          <string name="Source"><![CDATA[local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local StickmanActor = {}
+
+function StickmanActor.Build(parent, groundPosition, accentColor)
+	local model = Instance.new("Model")
+	model.Name = "Stickman"
+
+	local function limb(name, size)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = size
+		p.Color = Color3.fromRGB(20, 20, 20)
+		p.Material = Enum.Material.SmoothPlastic
+		p.CanCollide = false
+		p.Massless = true
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		p.Parent = model
+		return p
+	end
+
+	local torso = limb("Root", Vector3.new(0.7, 1.8, 0.45))
+	torso.Anchored = true
+	torso.CFrame = CFrame.new(groundPosition + Vector3.new(0, 2.9, 0))
+
+	local function motor(part1, c0, c1)
+		local m = Instance.new("Motor6D")
+		m.Part0 = torso
+		m.Part1 = part1
+		m.C0 = c0
+		m.C1 = c1
+		m.Parent = torso
+		return m
+	end
+
+	local head = Instance.new("Part")
+	head.Name = "Tete"
+	head.Shape = Enum.PartType.Ball
+	head.Size = Vector3.new(1.5, 1.5, 1.5)
+	head.Color = Color3.fromRGB(245, 245, 245)
+	head.Material = Enum.Material.SmoothPlastic
+	head.CanCollide = false
+	head.Massless = true
+	head.Parent = model
+	local headMotor = motor(head, CFrame.new(0, 1.55, 0), CFrame.new(0, 0, 0))
+	head.CFrame = torso.CFrame * headMotor.C0
+
+	for _, offset in { -0.28, 0.28 } do
+		local eye = Instance.new("Part")
+		eye.Name = "Oeil"
+		eye.Shape = Enum.PartType.Ball
+		eye.Size = Vector3.new(0.18, 0.18, 0.18)
+		eye.Color = Color3.fromRGB(15, 15, 15)
+		eye.CanCollide = false
+		eye.Massless = true
+		eye.CFrame = head.CFrame * CFrame.new(offset, 0.15, -0.66)
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = head
+		weld.Part1 = eye
+		weld.Parent = eye
+		eye.Parent = model
+	end
+
+	local mouth = Instance.new("Part")
+	mouth.Name = "Bouche"
+	mouth.Size = Vector3.new(0.36, 0.09, 0.1)
+	mouth.Color = Color3.fromRGB(15, 15, 15)
+	mouth.CanCollide = false
+	mouth.Massless = true
+	mouth.CFrame = head.CFrame * CFrame.new(0, -0.3, -0.7)
+	local mouthWeld = Instance.new("WeldConstraint")
+	mouthWeld.Part0 = head
+	mouthWeld.Part1 = mouth
+	mouthWeld.Parent = mouth
+	mouth.Parent = model
+
+	local armL = limb("BrasG", Vector3.new(0.25, 2.2, 0.25))
+	local armR = limb("BrasD", Vector3.new(0.25, 2.2, 0.25))
+	local legL = limb("JambeG", Vector3.new(0.3, 2.1, 0.3))
+	local legR = limb("JambeD", Vector3.new(0.3, 2.1, 0.3))
+
+	local armLMotor = motor(armL, CFrame.new(-0.55, 0.85, 0), CFrame.new(0, 1.1, 0))
+	local armRMotor = motor(armR, CFrame.new(0.55, 0.85, 0), CFrame.new(0, 1.1, 0))
+	local legLMotor = motor(legL, CFrame.new(-0.28, -0.9, 0), CFrame.new(0, 1.05, 0))
+	local legRMotor = motor(legR, CFrame.new(0.28, -0.9, 0), CFrame.new(0, 1.05, 0))
+
+	armL.CFrame = torso.CFrame * armLMotor.C0 * armLMotor.C1:Inverse()
+	armR.CFrame = torso.CFrame * armRMotor.C0 * armRMotor.C1:Inverse()
+	legL.CFrame = torso.CFrame * legLMotor.C0 * legLMotor.C1:Inverse()
+	legR.CFrame = torso.CFrame * legRMotor.C0 * legRMotor.C1:Inverse()
+
+	local band = Instance.new("Part")
+	band.Name = "Bandeau"
+	band.Size = Vector3.new(0.78, 0.3, 0.5)
+	band.Color = accentColor
+	band.Material = Enum.Material.SmoothPlastic
+	band.CanCollide = false
+	band.Massless = true
+	band.CFrame = torso.CFrame * CFrame.new(0, 0.5, 0)
+	local bandWeld = Instance.new("WeldConstraint")
+	bandWeld.Part0 = torso
+	bandWeld.Part1 = band
+	bandWeld.Parent = band
+	band.Parent = model
+
+	model.PrimaryPart = torso
+	model.Parent = parent
+
+	local actor = {
+		model = model,
+		root = torso,
+		head = head,
+		motors = {
+			Tete = headMotor,
+			BrasG = armLMotor,
+			BrasD = armRMotor,
+			JambeG = legLMotor,
+			JambeD = legRMotor,
+		},
+		baseC0 = {
+			Tete = headMotor.C0,
+			BrasG = armLMotor.C0,
+			BrasD = armRMotor.C0,
+			JambeG = legLMotor.C0,
+			JambeD = legRMotor.C0,
+		},
+		phase = 0,
+		connections = {},
+	}
+	return actor
+end
+
+function StickmanActor.StopAll(actor)
+	for _, connection in actor.connections do
+		connection:Disconnect()
+	end
+	actor.connections = {}
+end
+
+function StickmanActor.Walk(actor, waypoints, speed, onDone)
+	local root = actor.root
+	local index = 1
+	local connection
+	connection = RunService.Heartbeat:Connect(function(dt)
+		local target = waypoints[index]
+		if not target then
+			connection:Disconnect()
+			if onDone then
+				onDone()
+			end
+			return
+		end
+		local flat = Vector3.new(target.X, root.Position.Y, target.Z)
+		local direction = flat - root.Position
+		if direction.Magnitude < 0.6 then
+			index += 1
+			return
+		end
+		local step = root.Position + direction.Unit * speed * dt
+		root.CFrame = CFrame.lookAt(step, step + direction.Unit)
+		actor.phase += speed * dt * 1.6
+		local swing = math.sin(actor.phase) * 0.7
+		actor.motors.JambeG.C0 = actor.baseC0.JambeG * CFrame.Angles(swing, 0, 0)
+		actor.motors.JambeD.C0 = actor.baseC0.JambeD * CFrame.Angles(-swing, 0, 0)
+		actor.motors.BrasG.C0 = actor.baseC0.BrasG * CFrame.Angles(-swing * 0.8, 0, 0)
+		actor.motors.BrasD.C0 = actor.baseC0.BrasD * CFrame.Angles(swing * 0.8, 0, 0)
+		actor.motors.Tete.C0 = actor.baseC0.Tete * CFrame.Angles(math.sin(actor.phase * 2) * 0.05, 0, 0)
+	end)
+	table.insert(actor.connections, connection)
+	return connection
+end
+
+function StickmanActor.Idle(actor)
+	local connection
+	connection = RunService.Heartbeat:Connect(function()
+		actor.phase += 0.03
+		actor.motors.Tete.C0 = actor.baseC0.Tete * CFrame.Angles(math.sin(actor.phase) * 0.06, math.sin(actor.phase * 0.6) * 0.3, 0)
+		actor.motors.BrasG.C0 = actor.baseC0.BrasG * CFrame.Angles(math.sin(actor.phase * 0.8) * 0.05, 0, math.rad(4))
+		actor.motors.BrasD.C0 = actor.baseC0.BrasD * CFrame.Angles(math.sin(actor.phase * 0.8 + 1) * 0.05, 0, math.rad(-4))
+	end)
+	table.insert(actor.connections, connection)
+	return connection
+end
+
+function StickmanActor.Reach(actor, arm, forward, up)
+	local motor = arm == "G" and actor.motors.BrasG or actor.motors.BrasD
+	local base = actor.baseC0[arm == "G" and "BrasG" or "BrasD"]
+	local goal = base * CFrame.Angles(math.rad(-(forward or 90)), 0, 0) * CFrame.new(0, -(up or 0.4), 0)
+	TweenService:Create(motor, TweenInfo.new(0.5, Enum.EasingStyle.Quad), { C0 = goal }):Play()
+end
+
+function StickmanActor.LowerArms(actor)
+	TweenService:Create(actor.motors.BrasG, TweenInfo.new(0.5), { C0 = actor.baseC0.BrasG }):Play()
+	TweenService:Create(actor.motors.BrasD, TweenInfo.new(0.5), { C0 = actor.baseC0.BrasD }):Play()
+end
+
+function StickmanActor.Face(actor, position)
+	local root = actor.root
+	local flat = Vector3.new(position.X, root.Position.Y, position.Z)
+	if (flat - root.Position).Magnitude > 0.5 then
+		root.CFrame = CFrame.lookAt(root.Position, flat)
+	end
+end
+
+function StickmanActor.Grab(actor, item, arm)
+	local parentArm = arm == "G" and actor.model:FindFirstChild("BrasG") or actor.model:FindFirstChild("BrasD")
+	if not parentArm then
+		return
+	end
+	item.Anchored = false
+	item.Massless = true
+	item.CFrame = parentArm.CFrame * CFrame.new(0, -1.2, 0)
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = parentArm
+	weld.Part1 = item
+	weld.Parent = item
+	item.Parent = actor.model
+end
+
+function StickmanActor.Collapse(actor)
+	StickmanActor.StopAll(actor)
+	local root = actor.root
+	TweenService:Create(root, TweenInfo.new(0.9, Enum.EasingStyle.Quad), {
+		CFrame = root.CFrame * CFrame.Angles(math.rad(78), math.random() * 1 - 0.5, 0) * CFrame.new(0, -1.6, 0.8),
+	}):Play()
+	TweenService:Create(actor.motors.BrasG, TweenInfo.new(0.9), { C0 = actor.baseC0.BrasG * CFrame.Angles(0, 0, math.rad(50)) }):Play()
+	TweenService:Create(actor.motors.BrasD, TweenInfo.new(0.9), { C0 = actor.baseC0.BrasD * CFrame.Angles(0, 0, math.rad(-50)) }):Play()
+	TweenService:Create(actor.motors.JambeG, TweenInfo.new(0.9), { C0 = actor.baseC0.JambeG * CFrame.Angles(math.rad(-30), 0, math.rad(15)) }):Play()
+	TweenService:Create(actor.motors.JambeD, TweenInfo.new(0.9), { C0 = actor.baseC0.JambeD * CFrame.Angles(math.rad(-20), 0, math.rad(-15)) }):Play()
+end
+
+function StickmanActor.Wobble(actor, duration, intensity)
+	local connection
+	local elapsed = 0
+	connection = RunService.Heartbeat:Connect(function(dt)
+		elapsed += dt
+		if elapsed > duration then
+			connection:Disconnect()
+			return
+		end
+		actor.root.CFrame = actor.root.CFrame * CFrame.Angles(
+			math.sin(os.clock() * 9) * (intensity or 0.06),
+			0,
+			math.sin(os.clock() * 7.3) * (intensity or 0.06)
+		)
+	end)
+	table.insert(actor.connections, connection)
+	return connection
+end
+
+return StickmanActor
+]]></string>
+        </Properties>
+      </Item>
     </Item>
   </Item>
-  <Item class="StarterPlayer" referent="10">
+  <Item class="StarterPlayer" referent="14">
     <Properties>
       <string name="Name">StarterPlayer</string>
       <token name="CameraMode">1</token>
       <bool name="EnableMouseLockOption">false</bool>
     </Properties>
-    <Item class="StarterPlayerScripts" referent="11">
+    <Item class="StarterPlayerScripts" referent="15">
       <Properties>
         <string name="Name">StarterPlayerScripts</string>
       </Properties>
-      <Item class="LocalScript" referent="12">
+      <Item class="LocalScript" referent="16">
         <Properties>
           <string name="Name">Client</string>
           <string name="Source"><![CDATA[local Players = game:GetService("Players")
@@ -1305,6 +2418,7 @@ local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
 local Config = require(ReplicatedStorage.Shared.Config)
 local Roles = require(ReplicatedStorage.Shared.Roles)
+local CinematicClient = require(script.CinematicClient)
 
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local setRoleRemote = remotes:WaitForChild("SetRole")
@@ -1321,6 +2435,15 @@ gui.Name = "StickmenHUD"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.Parent = player:WaitForChild("PlayerGui")
+
+CinematicClient.Setup(remotes, {
+	onStart = function()
+		gui.Enabled = false
+	end,
+	onEnd = function()
+		gui.Enabled = true
+	end,
+})
 
 local objective = Instance.new("TextLabel")
 objective.AnchorPoint = Vector2.new(0.5, 0)
@@ -1550,10 +2673,275 @@ RunService.Heartbeat:Connect(function(dt)
 end)
 ]]></string>
         </Properties>
+        <Item class="ModuleScript" referent="17">
+          <Properties>
+            <string name="Name">CinematicClient</string>
+            <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CinematicConfig"))
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+local CinematicClient = {}
+
+local active = false
+local currentShot = 0
+local shotStartedAt = 0
+local shakeIntensity = 0
+
+local overlay, letterboxTop, letterboxBottom, title
+local handsModel
+
+local function buildOverlay()
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "CinematicGui"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 50
+	gui.Parent = player:WaitForChild("PlayerGui")
+
+	overlay = Instance.new("Frame")
+	overlay.Name = "Noir"
+	overlay.Size = UDim2.fromScale(1, 1)
+	overlay.BackgroundColor3 = Color3.new(0, 0, 0)
+	overlay.BackgroundTransparency = 0
+	overlay.BorderSizePixel = 0
+	overlay.Parent = gui
+
+	letterboxTop = Instance.new("Frame")
+	letterboxTop.Size = UDim2.new(1, 0, 0, 0)
+	letterboxTop.Position = UDim2.new(0, 0, 0, 0)
+	letterboxTop.BackgroundColor3 = Color3.new(0, 0, 0)
+	letterboxTop.BorderSizePixel = 0
+	letterboxTop.ZIndex = 5
+	letterboxTop.Parent = gui
+
+	letterboxBottom = Instance.new("Frame")
+	letterboxBottom.Size = UDim2.new(1, 0, 0, 0)
+	letterboxBottom.Position = UDim2.new(0, 0, 1, 0)
+	letterboxBottom.BackgroundColor3 = Color3.new(0, 0, 0)
+	letterboxBottom.BorderSizePixel = 0
+	letterboxBottom.ZIndex = 5
+	letterboxBottom.Parent = gui
+
+	title = Instance.new("TextLabel")
+	title.AnchorPoint = Vector2.new(0.5, 0.5)
+	title.Position = UDim2.new(0.5, 0, 0.5, 0)
+	title.Size = UDim2.new(0.8, 0, 0.12, 0)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.PatrickHand
+	title.TextScaled = true
+	title.TextColor3 = Color3.fromRGB(235, 225, 205)
+	title.TextStrokeTransparency = 0.6
+	title.Text = ""
+	title.Visible = false
+	title.ZIndex = 6
+	title.Parent = gui
+
+	local hint = Instance.new("TextLabel")
+	hint.Name = "SkipHint"
+	hint.AnchorPoint = Vector2.new(1, 0)
+	hint.Position = UDim2.new(1, -16, 0, 16)
+	hint.Size = UDim2.new(0, 260, 0, 26)
+	hint.BackgroundTransparency = 1
+	hint.Font = Enum.Font.Code
+	hint.TextSize = 16
+	hint.TextColor3 = Color3.fromRGB(200, 200, 200)
+	hint.TextXAlignment = Enum.TextXAlignment.Right
+	hint.Text = "Entrée : passer la cinématique"
+	hint.Visible = false
+	hint.ZIndex = 6
+	hint.Parent = gui
+	CinematicClient.skipHint = hint
+
+	return gui
+end
+
+local function fadeBlack(target, duration)
+	TweenService:Create(overlay, TweenInfo.new(duration, Enum.EasingStyle.Sine), { BackgroundTransparency = target }):Play()
+end
+
+local function letterbox(inOut)
+	local height = inOut and UDim2.new(1, 0, 0.11, 0) or UDim2.new(1, 0, 0, 0)
+	local posTop = inOut and UDim2.new(0, 0, 0, 0) or UDim2.new(0, 0, 0, 0)
+	local posBottom = inOut and UDim2.new(0, 0, 0.89, 0) or UDim2.new(0, 0, 1, 0)
+	TweenService:Create(letterboxTop, TweenInfo.new(0.9, Enum.EasingStyle.Quad), { Size = height, Position = posTop }):Play()
+	TweenService:Create(letterboxBottom, TweenInfo.new(0.9, Enum.EasingStyle.Quad), { Size = height, Position = posBottom }):Play()
+end
+
+local function findAnchor(name)
+	return workspace:FindFirstChild("Cinematique", true) and workspace.Cinematique:FindFirstChild(name, true)
+end
+
+local function buildHands()
+	if handsModel then
+		handsModel:Destroy()
+	end
+	handsModel = Instance.new("Model")
+	handsModel.Name = "MainsStickman"
+
+	local function makeArm(side)
+		local arm = Instance.new("Part")
+		arm.Name = side .. "Bras"
+		arm.Size = Vector3.new(0.22, 0.22, 1.6)
+		arm.Color = Color3.fromRGB(20, 20, 20)
+		arm.Material = Enum.Material.SmoothPlastic
+		arm.CanCollide = false
+		arm.CastShadow = false
+		arm.Anchored = true
+		arm.Parent = handsModel
+
+		local hand = Instance.new("Part")
+		hand.Name = side .. "Main"
+		hand.Shape = Enum.PartType.Ball
+		hand.Size = Vector3.new(0.55, 0.55, 0.55)
+		hand.Color = Color3.fromRGB(245, 245, 245)
+		hand.Material = Enum.Material.SmoothPlastic
+		hand.CanCollide = false
+		hand.CastShadow = false
+		hand.Anchored = true
+		hand.Parent = handsModel
+		return arm, hand
+	end
+
+	local armR, handR = makeArm("D")
+	local armL, handL = makeArm("G")
+	handsModel.Parent = camera
+
+	local connection
+	connection = RunService.RenderStepped:Connect(function()
+		if not handsModel.Parent then
+			connection:Disconnect()
+			return
+		end
+		local t = os.clock()
+		local sway = math.sin(t * 2.2) * 0.02
+		local bob = math.sin(t * 4.4) * 0.012
+		armR.CFrame = camera.CFrame * CFrame.new(0.5 + sway, -0.55 + bob, -1.1) * CFrame.Angles(math.rad(12), math.rad(-14), 0)
+		handR.CFrame = armR.CFrame * CFrame.new(0, 0, -0.95)
+		armL.CFrame = camera.CFrame * CFrame.new(-0.55 - sway, -0.58 - bob, -1.15) * CFrame.Angles(math.rad(14), math.rad(13), 0)
+		handL.CFrame = armL.CFrame * CFrame.new(0, 0, -0.95)
+	end)
+end
+
+function CinematicClient.End()
+	if not active then
+		return
+	end
+	active = false
+	currentShot = 0
+	letterbox(false)
+	fadeBlack(1, 0.8)
+	title.Visible = false
+	CinematicClient.skipHint.Visible = false
+	camera.CameraType = Enum.CameraType.Custom
+	player.CameraMode = Enum.CameraMode.LockFirstPerson
+	buildHands()
+end
+
+function CinematicClient.Setup(remotes, callbacks)
+	buildOverlay()
+
+	local cinRemote = remotes:WaitForChild("CinEvent")
+
+	cinRemote.OnClientEvent:Connect(function(kind, extra)
+		if kind == "CINE_START" then
+			active = true
+			if callbacks and callbacks.onStart then
+				callbacks.onStart()
+			end
+			camera.CameraType = Enum.CameraType.Scriptable
+			fadeBlack(1, 0)
+			task.delay(0.3, function()
+				fadeBlack(0.15, 1.6)
+			end)
+			letterbox(true)
+			CinematicClient.skipHint.Visible = true
+		elseif kind == "SHOT" then
+			currentShot = extra
+			shotStartedAt = os.clock()
+			shakeIntensity = 0
+			if extra == 12 then
+				fadeBlack(0, 0.9)
+			elseif extra == 13 then
+				task.delay(1.4, function()
+					if currentShot == 13 then
+						fadeBlack(0.05, 3)
+					end
+				end)
+			elseif extra == 14 then
+				title.Text = Config.Title
+				title.TextTransparency = 1
+				title.Visible = true
+				TweenService:Create(title, TweenInfo.new(1.5), { TextTransparency = 0, TextStrokeTransparency = 0.6 }):Play()
+			end
+		elseif kind == "CINE_END" then
+			CinematicClient.End()
+			if callbacks and callbacks.onEnd then
+				callbacks.onEnd()
+			end
+		end
+	end)
+
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if processed or not active then
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.Return or input.KeyCode == Enum.KeyCode.KeypadEnter then
+			cinRemote:FireServer("SKIP")
+		end
+	end)
+
+	RunService.RenderStepped:Connect(function()
+		if not active or currentShot == 0 then
+			return
+		end
+		local duration = Config.Shots[currentShot]
+		if not duration then
+			return
+		end
+		local fromPart = findAnchor("CinShot" .. currentShot .. "From")
+		local toPart = findAnchor("CinShot" .. currentShot .. "To")
+		if not fromPart or not toPart then
+			return
+		end
+		local alpha = math.clamp((os.clock() - shotStartedAt) / duration, 0, 1)
+		local eased = alpha * alpha * (3 - 2 * alpha)
+		local from = fromPart.CFrame
+		local to = toPart.CFrame
+		local cframe = from:Lerp(to, eased)
+		if currentShot == 9 or currentShot == 10 then
+			shakeIntensity = 0.35
+		elseif currentShot == 11 then
+			shakeIntensity = 0.2
+		else
+			shakeIntensity = 0
+		end
+		if shakeIntensity > 0 then
+			cframe = cframe * CFrame.Angles(
+				math.sin(os.clock() * 47) * math.rad(shakeIntensity),
+				math.sin(os.clock() * 53) * math.rad(shakeIntensity),
+				math.sin(os.clock() * 41) * math.rad(shakeIntensity * 0.5)
+			)
+		end
+		camera.CFrame = cframe
+		camera.FieldOfView = (currentShot >= 9 and currentShot <= 11) and 68 or 55
+	end)
+end
+
+return CinematicClient
+]]></string>
+          </Properties>
+        </Item>
       </Item>
     </Item>
   </Item>
-  <Item class="Workspace" referent="13">
+  <Item class="Workspace" referent="18">
     <Properties>
       <string name="Name">Workspace</string>
       <float name="Gravity">196.1</float>

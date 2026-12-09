@@ -322,3 +322,15 @@ Players.PlayerRemoving:Connect(function(player)
 end)
 
 buildAll()
+
+Cinematic.Init(remotes, {
+	getGameplaySpawn = function()
+		return world.spawnPosition
+	end,
+})
+
+for _, player in Players:GetPlayers() do
+	if player.Character and not player:GetAttribute("CinematicDone") then
+		task.spawn(Cinematic.Play, player)
+	end
+end
