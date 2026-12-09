@@ -11,6 +11,21 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
 
+-- Bootstrap mono-fichier : place les scripts là où le jeu les attend.
+local StarterPlayer = game:GetService("StarterPlayer")
+local bundle = script.Parent
+if bundle and bundle.Name == "THE_RAGE_LOBBY" then
+	local sharedModule = bundle:FindFirstChild("TheRageShared")
+	if sharedModule then
+		sharedModule.Parent = ReplicatedStorage
+	end
+	local uiScript = bundle:FindFirstChild("TheRageLobbyUI")
+	local sps = StarterPlayer:FindFirstChild("StarterPlayerScripts")
+	if uiScript and sps then
+		uiScript.Parent = sps
+	end
+end
+
 local Shared = require(ReplicatedStorage:WaitForChild("TheRageShared"))
 
 -- ---------- Remotes ----------
