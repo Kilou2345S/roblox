@@ -81,14 +81,15 @@ def sphere(name, radius, loc, mat, segments=16):
     return obj
 
 # ---------------------------------------------------------------- stickman
-def stickman(name, origin, scale=1.0, tint=None):
+def stickman(name, origin, scale=1.0, tint=None, eye_mat=None):
     """Classic stickman: round white head, thin ink limbs. Height ~2.6 studs."""
     mat_body = MAT_STICK
+    eyes = eye_mat or MAT_STICK
     parts = []
     head = sphere(name + "_Tete", 0.34, (0, 0, 2.25), tint or MAT_HEAD)
     parts.append(head)
-    face = sphere(name + "_Oeil", 0.045, (-0.13, -0.30, 2.32), MAT_EYE, segments=8)
-    face2 = sphere(name + "_Oeil2", 0.045, (0.13, -0.30, 2.32), MAT_EYE, segments=8)
+    face = sphere(name + "_Oeil", 0.045, (-0.13, -0.30, 2.32), eyes, segments=8)
+    face2 = sphere(name + "_Oeil2", 0.045, (0.13, -0.30, 2.32), eyes, segments=8)
     parts += [face, face2]
     parts.append(cylinder(name + "_Torse", 0.07, 1.0, (0, 0, 1.45), mat_body))
     for sx in (-1, 1):
@@ -119,6 +120,8 @@ scene.collection.children.link(COLL_GIANT)
 giant_parts = stickman("Geant", Vector((0, 30, 0)), scale=9.0)
 giant_parts.append(sphere("Geant_OeilG", 0.5, (-1.35, -2.6, 21.0), MAT_EYE))
 giant_parts.append(sphere("Geant_OeilD", 0.5, (1.35, -2.6, 21.0), MAT_EYE))
+giant_parts.append(box("Geant_SourcilG", (1.3, 0.22, 0.22), (-1.35, -2.45, 21.9), MAT_EYE, rot=(0, 0, math.radians(20))))
+giant_parts.append(box("Geant_SourcilD", (1.3, 0.22, 0.22), (1.35, -2.45, 21.9), MAT_EYE, rot=(0, 0, math.radians(-20))))
 # angry mouth: angled boxes
 giant_parts.append(box("Geant_Bouche", (2.4, 0.3, 0.35), (0, -2.85, 19.4), MAT_EYE))
 for p in giant_parts:
