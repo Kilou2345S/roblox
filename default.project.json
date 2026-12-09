@@ -1,0 +1,40 @@
+{
+  "name": "horror-escape",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Shared": {
+        "$path": "src/shared"
+      }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "Client": {
+          "$path": "src/client"
+        }
+      }
+    },
+    "Lighting": {
+      "$className": "Lighting",
+      "$properties": {
+        "Ambient": [0.02, 0.02, 0.04],
+        "OutdoorAmbient": [0.02, 0.02, 0.04],
+        "Brightness": 0.3,
+        "ClockTime": 0,
+        "FogColor": [0.04, 0.04, 0.05],
+        "FogEnd": 110,
+        "FogStart": 0,
+        "GlobalShadows": true
+      }
+    }
+  }
+}
