@@ -1,0 +1,52 @@
+{
+  "name": "five-stickmen",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Shared": {
+        "$path": "five-stickmen/src/shared"
+      }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "Server": {
+        "$path": "five-stickmen/src/server"
+      }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "$properties": {
+        "CameraMode": "LockFirstPerson",
+        "EnableMouseLockOption": false
+      },
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "Client": {
+          "$path": "five-stickmen/src/client"
+        }
+      }
+    },
+    "Lighting": {
+      "$className": "Lighting",
+      "$properties": {
+        "Ambient": [0.06, 0.055, 0.05],
+        "OutdoorAmbient": [0.05, 0.045, 0.04],
+        "Brightness": 1.2,
+        "ClockTime": 0,
+        "FogColor": [0.05, 0.045, 0.04],
+        "FogEnd": 160,
+        "FogStart": 10,
+        "GlobalShadows": true,
+        "EnvironmentDiffuseScale": 0.3,
+        "EnvironmentSpecularScale": 0.2
+      }
+    },
+    "Workspace": {
+      "$className": "Workspace",
+      "$properties": {
+        "Gravity": 196.1
+      }
+    }
+  }
+}
