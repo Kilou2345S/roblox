@@ -1,0 +1,1563 @@
+<roblox version="4">
+  <Item class="Lighting" referent="0">
+    <Properties>
+      <string name="Name">Lighting</string>
+      <Color3 name="Ambient">
+        <R>0.06</R>
+        <G>0.055</G>
+        <B>0.05</B>
+      </Color3>
+      <float name="Brightness">1.2</float>
+      <float name="ClockTime">0</float>
+      <float name="EnvironmentDiffuseScale">0.3</float>
+      <float name="EnvironmentSpecularScale">0.2</float>
+      <Color3 name="FogColor">
+        <R>0.05</R>
+        <G>0.045</G>
+        <B>0.04</B>
+      </Color3>
+      <float name="FogEnd">160</float>
+      <float name="FogStart">10</float>
+      <bool name="GlobalShadows">true</bool>
+      <Color3 name="OutdoorAmbient">
+        <R>0.05</R>
+        <G>0.045</G>
+        <B>0.04</B>
+      </Color3>
+    </Properties>
+  </Item>
+  <Item class="ReplicatedStorage" referent="1">
+    <Properties>
+      <string name="Name">ReplicatedStorage</string>
+    </Properties>
+    <Item class="Folder" referent="2">
+      <Properties>
+        <string name="Name">Shared</string>
+      </Properties>
+      <Item class="ModuleScript" referent="3">
+        <Properties>
+          <string name="Name">Config</string>
+          <string name="Source"><![CDATA[local Config = {
+	WalkSpeed = 14,
+	SprintSpeed = 22,
+	CrouchSpeed = 7,
+	SprintStaminaDrain = 20,
+	StaminaRegen = 12,
+	MaxStamina = 100,
+
+	MonsterHeight = 17,
+	PatrolSpeed = { 8, 10, 12 },
+	ChaseSpeed = { 16, 20, 24 },
+	DetectRadius = { 45, 65, 85 },
+	HearingRadius = { 60, 90, 120 },
+	LoseSightTime = 4,
+	PatienceTime = 9,
+	BreakTime = 0.9,
+
+	HideEscapeDistance = 7,
+}
+
+Config.Chapters = {
+	[1] = { objective = "Chapitre 1 — Le réveil : trouve la poignée dans la chambre", aggression = 1, monsterActive = false },
+	[2] = { objective = "Chapitre 2 — Le bâtiment : répare les 3 leviers (0/3)", aggression = 1, monsterActive = true },
+	[3] = { objective = "Chapitre 3 — La chasse : traverse la grande porte, IL arrive", aggression = 2, monsterActive = true },
+	[4] = { objective = "Chapitre 4 — La destruction : trouve la clé rouillée", aggression = 2, monsterActive = true },
+	[5] = { objective = "Chapitre 5 — L'évasion : ouvre la grande sortie", aggression = 3, monsterActive = true },
+}
+
+return Config
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="4">
+        <Properties>
+          <string name="Name">Roles</string>
+          <string name="Source"><![CDATA[local Roles = {
+	Courageux = {
+		label = "Le Courageux",
+		desc = "+50 PV max. Celui qui encourage les autres et tient devant le danger.",
+		color = Color3.fromRGB(220, 70, 60),
+		apply = function(player)
+			local character = player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			if humanoid then
+				humanoid.MaxHealth = 150
+				humanoid.Health = 150
+			end
+		end,
+	},
+	Rapide = {
+		label = "Le Rapide",
+		desc = "Sprint plus rapide et endurance qui remonte plus vite.",
+		color = Color3.fromRGB(90, 170, 240),
+		apply = function(player)
+			player:SetAttribute("SprintBonus", 4)
+			player:SetAttribute("StaminaBonus", 6)
+		end,
+	},
+	Intelligent = {
+		label = "L'Intelligent",
+		desc = "Résout les mécanismes deux fois plus vite.",
+		color = Color3.fromRGB(200, 190, 80),
+		apply = function(player)
+			player:SetAttribute("PuzzleBonus", true)
+		end,
+	},
+	Discret = {
+		label = "Le Discret",
+		desc = "Tes bruits de course s'entendent deux fois moins loin.",
+		color = Color3.fromRGB(150, 120, 200),
+		apply = function(player)
+			player:SetAttribute("NoiseBonus", true)
+		end,
+	},
+	Bricoleur = {
+		label = "Le Bricoleur",
+		desc = "Répare leviers et mécanismes en un clin d'œil.",
+		color = Color3.fromRGB(90, 200, 130),
+		apply = function(player)
+			player:SetAttribute("RepairBonus", true)
+		end,
+	},
+}
+
+function Roles.Apply(player, roleName)
+	local role = Roles[roleName]
+	if not role then
+		return false
+	end
+	player:SetAttribute("Role", roleName)
+	role.apply(player)
+	return true
+end
+
+return Roles
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="ServerScriptService" referent="5">
+    <Properties>
+      <string name="Name">ServerScriptService</string>
+    </Properties>
+    <Item class="Script" referent="6">
+      <Properties>
+        <string name="Name">Server</string>
+        <token name="RunContext">0</token>
+        <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+
+local Config = require(ReplicatedStorage.Shared.Config)
+local Roles = require(ReplicatedStorage.Shared.Roles)
+local Cardboard = require(script.CardboardWorld)
+local Stickman = require(script.Stickman)
+local Progression = require(script.Progression)
+
+Progression.Setup()
+
+local remotes = Instance.new("Folder")
+remotes.Name = "Remotes"
+local setRoleRemote = Instance.new("RemoteEvent")
+setRoleRemote.Name = "SetRole"
+setRoleRemote.Parent = remotes
+local noiseRemote = Instance.new("RemoteEvent")
+noiseRemote.Name = "Noise"
+noiseRemote.Parent = remotes
+local feedbackRemote = Instance.new("RemoteEvent")
+feedbackRemote.Name = "Feedback"
+feedbackRemote.Parent = remotes
+remotes.Parent = ReplicatedStorage
+
+local worldFolder = Instance.new("Folder")
+worldFolder.Name = "Monde"
+worldFolder.Parent = workspace
+
+local world = nil
+local monster = nil
+local monsterConnection = nil
+local noises = {}
+local endingInProgress = false
+
+local function feedback(player, kind, extra)
+	feedbackRemote:FireClient(player, kind, extra)
+end
+
+local function broadcast(kind, extra)
+	feedbackRemote:FireAllClients(kind, extra)
+end
+
+local function makePickup(position, name, color, actionText, objectText)
+	local item = Instance.new("Part")
+	item.Name = name
+	item.Size = Vector3.new(1.2, 1.2, 1.2)
+	item.CFrame = CFrame.new(position) * CFrame.Angles(0, math.random() * math.pi, math.rad(20))
+	item.Color = color
+	item.Material = Enum.Material.Neon
+	item.Anchored = true
+	item.Parent = worldFolder
+
+	local light = Instance.new("PointLight")
+	light.Color = color
+	light.Range = 12
+	light.Parent = item
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = actionText
+	prompt.ObjectText = objectText
+	prompt.MaxActivationDistance = 8
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = item
+
+	return item, prompt
+end
+
+local function makeLever(position)
+	local base = Instance.new("Part")
+	base.Name = "LevierBase"
+	base.Size = Vector3.new(2, 3, 2)
+	base.CFrame = CFrame.new(position)
+	base.Color = Color3.fromRGB(140, 105, 70)
+	base.Anchored = true
+	base.Parent = worldFolder
+
+	local handle = Instance.new("Part")
+	handle.Name = "LevierPoignee"
+	handle.Size = Vector3.new(0.4, 2.4, 0.4)
+	handle.CFrame = base.CFrame * CFrame.new(0, 2.2, 0) * CFrame.Angles(math.rad(35), 0, 0)
+	handle.Color = Color3.fromRGB(200, 60, 50)
+	handle.Anchored = true
+	handle.Parent = worldFolder
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = "Réparer le levier"
+	prompt.ObjectText = "Levier de courant"
+	prompt.MaxActivationDistance = 8
+	prompt.RequiresLineOfSight = false
+	prompt.HoldDuration = 2
+	prompt.Parent = base
+
+	return base, handle, prompt
+end
+
+local function stopMonster()
+	if monsterConnection then
+		monsterConnection:Disconnect()
+		monsterConnection = nil
+	end
+	if monster then
+		monster:Destroy()
+		monster = nil
+	end
+end
+
+local function buildAll()
+	stopMonster()
+	Progression.Reset()
+	noises = {}
+	endingInProgress = false
+
+	world = Cardboard.buildWorld(worldFolder)
+
+	monster = Stickman.Build(worldFolder, world.monsterSpawn)
+	monsterConnection = Stickman.Start(monster, Config, {
+		getAggression = function()
+			if not Progression.IsMonsterActive() then
+				return 0
+			end
+			return Progression.GetAggression()
+		end,
+		getNoise = function(radius, position)
+			local best, bestTime = nil, 0
+			for _, player in Players:GetPlayers() do
+				local noise = noises[player]
+				if noise and os.clock() - noise.t < 1.2 then
+					local effectiveRadius = radius
+					if player:GetAttribute("Role") == "Discret" then
+						effectiveRadius = radius * 0.5
+					end
+					local d = (noise.pos - position).Magnitude
+					if d < effectiveRadius and noise.t > bestTime then
+						best, bestTime = noise.pos, noise.t
+					end
+				end
+			end
+			return best
+		end,
+		patrolPoints = world.patrolPoints,
+		orderedGoal = function()
+			if Progression.GetChapter() >= 3 and not Progression.barricadeBroken then
+				return world.barricadePosition
+			end
+			return nil
+		end,
+		onBreak = function()
+			local remaining = 0
+			for _, descendant in world.barricade:GetDescendants() do
+				if descendant:IsA("BasePart") and descendant:GetAttribute("Breakable") then
+					remaining += 1
+				end
+			end
+			if remaining == 0 and not Progression.barricadeBroken then
+				Progression.barricadeBroken = true
+				if Progression.GetChapter() == 3 then
+					Progression.SetChapter(4)
+					broadcast("CHAPTER", 4)
+					local keyItem, keyPrompt = makePickup(world.keySpot, "CleRouille", Color3.fromRGB(190, 90, 40), "Prendre la clé rouillée", "Clé rouillée")
+					keyPrompt.Triggered:Connect(function(player)
+						if Progression.keyFound then
+							return
+						end
+						Progression.keyFound = true
+						keyItem:Destroy()
+						world.doors.sortie.locked = false
+						world.doors.sortie.prompt.ActionText = "FUIR PAR LA SORTIE"
+						feedback(player, "PICKUP", "Clé rouillée récupérée ! Direction la grande sortie.")
+						Progression.SetChapter(5)
+						broadcast("CHAPTER", 5)
+					end)
+				end
+			end
+		end,
+		onCatch = function(character)
+			local humanoid = character:FindFirstChildOfClass("Humanoid")
+			local player = Players:GetPlayerFromCharacter(character)
+			if humanoid then
+				humanoid.Health = 0
+			end
+			if player then
+				feedback(player, "DIED")
+			end
+		end,
+	})
+
+	for _, hideBox in world.hideBoxes do
+		hideBox.prompt.Triggered:Connect(function(player)
+			local character = player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			if not humanoid or not root then
+				return
+			end
+			if player:GetAttribute("Hidden") then
+				player:SetAttribute("Hidden", false)
+				hideBox.prompt.ActionText = "Se cacher"
+				character:PivotTo(CFrame.new(hideBox.center + Vector3.new(0, 3, 6)))
+				humanoid.WalkSpeed = Config.WalkSpeed
+			else
+				player:SetAttribute("Hidden", true)
+				hideBox.prompt.ActionText = "Sortir"
+				character:PivotTo(CFrame.new(hideBox.center))
+				humanoid.WalkSpeed = 0
+			end
+		end)
+	end
+
+	world.doors.chambre.onTrigger = function(player, door)
+		if door.locked and not Progression.handleFound then
+			feedback(player, "LOCKED", "Cette porte n'a pas de poignée... cherche dans la chambre.")
+			return
+		end
+		door.open()
+	end
+
+	world.doors.grande.onTrigger = function(player, door)
+		if door.locked then
+			feedback(player, "LOCKED", "La grande porte est sans courant. Il faut réparer les leviers.")
+			return
+		end
+		door.open()
+		if Progression.GetChapter() == 2 then
+			Progression.SetChapter(3)
+			broadcast("CHAPTER", 3)
+		end
+	end
+
+	world.doors.sortie.onTrigger = function(player, door)
+		if door.locked and not Progression.keyFound then
+			feedback(player, "LOCKED", "La sortie est verrouillée. Il faut la clé rouillée.")
+			return
+		end
+		door.open()
+		if not endingInProgress then
+			endingInProgress = true
+			broadcast("ENDING")
+			task.delay(10, function()
+				buildAll()
+				for _, plr in Players:GetPlayers() do
+					plr:LoadCharacter()
+				end
+			end)
+		end
+	end
+
+	local handleItem, handlePrompt = makePickup(world.handleSpot, "Poignee", Color3.fromRGB(255, 220, 120), "Prendre la poignée", "Poignée bricolée")
+	handlePrompt.Triggered:Connect(function(player)
+		if Progression.handleFound then
+			return
+		end
+		Progression.handleFound = true
+		handleItem:Destroy()
+		world.doors.chambre.locked = false
+		world.doors.chambre.prompt.ActionText = "Ouvrir"
+		feedback(player, "PICKUP", "Poignée récupérée ! Fixe-la sur la porte.")
+		Progression.SetChapter(2)
+		broadcast("CHAPTER", 2)
+	end)
+
+	for _, leverSpot in world.leverSpots do
+		local base, leverHandle, prompt = makeLever(leverSpot)
+		prompt.Triggered:Connect(function(player)
+			if Progression.GetChapter() < 2 or prompt.Enabled == false then
+				return
+			end
+			prompt.Enabled = false
+			TweenService:Create(leverHandle, TweenInfo.new(0.4), { CFrame = base.CFrame * CFrame.new(0, 2.2, 0) * CFrame.Angles(math.rad(-35), 0, 0) }):Play()
+			Progression.leversDone += 1
+			if player:GetAttribute("Role") == "Bricoleur" then
+				monster:SetAttribute("SpeedMultiplier", 0.55)
+				task.delay(8, function()
+					if monster then
+						monster:SetAttribute("SpeedMultiplier", 1)
+					end
+				end)
+			end
+			if Progression.leversDone >= #world.leverSpots then
+				world.doors.grande.locked = false
+				world.doors.grande.prompt.ActionText = "Ouvrir"
+				broadcast("PICKUP", "Tous les leviers sont réparés. La grande porte s'ouvre... et IL t'a entendu.")
+			else
+				broadcast("PICKUP", "Levier réparé (" .. Progression.leversDone .. "/3)")
+			end
+			Progression.RefreshObjective()
+		end)
+	end
+end
+
+setRoleRemote.OnServerEvent:Connect(function(player, roleName)
+	if player:GetAttribute("Role") then
+		return
+	end
+	if Roles.Apply(player, roleName) then
+		feedback(player, "ROLE", roleName)
+	end
+end)
+
+noiseRemote.OnServerEvent:Connect(function(player)
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if root then
+		noises[player] = { pos = root.Position, t = os.clock() }
+	end
+end)
+
+Players.PlayerAdded:Connect(function(player)
+	player.CharacterAdded:Connect(function(character)
+		player:SetAttribute("Hidden", false)
+		local humanoid = character:WaitForChild("Humanoid")
+		humanoid.WalkSpeed = Config.WalkSpeed
+		local role = player:GetAttribute("Role")
+		if role then
+			Roles.Apply(player, role)
+		end
+	end)
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+	noises[player] = nil
+end)
+
+buildAll()
+]]></string>
+      </Properties>
+      <Item class="ModuleScript" referent="7">
+        <Properties>
+          <string name="Name">CardboardWorld</string>
+          <string name="Source"><![CDATA[local TweenService = game:GetService("TweenService")
+
+local Cardboard = {}
+
+local COLORS = {
+	wall = Color3.fromRGB(186, 148, 102),
+	wallDark = Color3.fromRGB(150, 114, 76),
+	floor = Color3.fromRGB(200, 165, 118),
+	flap = Color3.fromRGB(168, 130, 88),
+	tape = Color3.fromRGB(138, 136, 130),
+	box = Color3.fromRGB(178, 140, 98),
+}
+
+local WALL_HEIGHT = 14
+local DOOR_WIDTH = 8
+
+local function part(props, parent)
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Material = Enum.Material.SmoothPlastic
+	for key, value in props do
+		p[key] = value
+	end
+	p.Parent = parent
+	return p
+end
+
+local function doodle(parent, cframe, text)
+	local plate = part({
+		Name = "Doodle",
+		Size = Vector3.new(4, 3, 0.15),
+		CFrame = cframe,
+		Color = COLORS.wallDark,
+	}, parent)
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 25
+	gui.Parent = plate
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.PatrickHand
+	label.TextScaled = true
+	label.TextColor3 = Color3.fromRGB(30, 25, 20)
+	label.Text = text
+	label.Parent = gui
+	return plate
+end
+
+function Cardboard.buildWall(folder, axis, fixed, from, to, gaps)
+	local cuts = {}
+	for _, gap in gaps or {} do
+		table.insert(cuts, gap)
+	end
+	table.sort(cuts, function(a, b)
+		return a[1] < b[1]
+	end)
+	local segments = {}
+	local cursor = from
+	for _, cut in cuts do
+		if cut[1] > cursor then
+			table.insert(segments, { cursor, cut[1] })
+		end
+		cursor = math.max(cursor, cut[2])
+	end
+	if cursor < to then
+		table.insert(segments, { cursor, to })
+	end
+
+	for _, seg in segments do
+		local length = seg[2] - seg[1]
+		local mid = (seg[1] + seg[2]) / 2
+		local size, cframe
+		if axis == "x" then
+			size = Vector3.new(length, WALL_HEIGHT, 1)
+			cframe = CFrame.new(mid, WALL_HEIGHT / 2, fixed)
+		else
+			size = Vector3.new(1, WALL_HEIGHT, length)
+			cframe = CFrame.new(fixed, WALL_HEIGHT / 2, mid)
+		end
+		part({ Name = "MurCarton", Size = size, CFrame = cframe, Color = COLORS.wall }, folder)
+
+		local flapSize = axis == "x" and Vector3.new(length, 0.6, 1.3) or Vector3.new(1.3, 0.6, length)
+		part({ Name = "Rabat", Size = flapSize, CFrame = cframe * CFrame.new(0, WALL_HEIGHT / 2 + 0.3, 0), Color = COLORS.flap }, folder)
+
+		if length > 8 then
+			local tapeOffset = length * 0.3
+			local tapeCf = axis == "x"
+				and CFrame.new(mid + tapeOffset, WALL_HEIGHT * 0.55, fixed)
+				or CFrame.new(fixed, WALL_HEIGHT * 0.55, mid + tapeOffset)
+			part({
+				Name = "Scotch",
+				Size = axis == "x" and Vector3.new(2.2, 1.4, 1.08) or Vector3.new(1.08, 1.4, 2.2),
+				CFrame = tapeCf,
+				Color = COLORS.tape,
+				Transparency = 0.35,
+			}, folder)
+		end
+	end
+end
+
+function Cardboard.makeDoor(folder, gapCenter, axis, opts)
+	opts = opts or {}
+	local half = DOOR_WIDTH / 2 - 0.3
+	local panelSize = axis == "x" and Vector3.new(DOOR_WIDTH - 0.6, 11, 0.5) or Vector3.new(0.5, 11, DOOR_WIDTH - 0.6)
+	local panel = part({
+		Name = "Porte",
+		Size = panelSize,
+		CFrame = CFrame.new(gapCenter.X, 5.5, gapCenter.Z),
+		Color = COLORS.flap,
+	})
+
+	local handle = part({
+		Name = "PoigneeBricolee",
+		Size = Vector3.new(0.25, 0.25, 1.4),
+		CFrame = CFrame.new(2.8, 0, 0) * CFrame.Angles(math.rad(90), 0, 0),
+		Color = Color3.fromRGB(90, 70, 50),
+	}, nil)
+	handle.Anchored = false
+	handle.Massless = true
+	handle.Parent = panel
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = panel
+	weld.Part1 = handle
+	weld.Parent = panel
+
+	local hingeOffset = axis == "x" and Vector3.new(-half, 0, 0) or Vector3.new(0, 0, -half)
+	local hingeCFrame = CFrame.new(gapCenter.X, 5.5, gapCenter.Z) * CFrame.new(hingeOffset)
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = opts.locked and "Ouvrir (verrouillé)" or "Ouvrir"
+	prompt.ObjectText = opts.name or "Porte en carton"
+	prompt.MaxActivationDistance = 7
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = panel
+
+	local door = {
+		panel = panel,
+		prompt = prompt,
+		isOpen = false,
+		locked = opts.locked or false,
+	}
+
+	function door.open()
+		if door.isOpen then
+			return
+		end
+		door.isOpen = true
+		prompt.Enabled = false
+		local goal = hingeCFrame * CFrame.Angles(0, math.rad(105), 0) * CFrame.new(half, 0, 0)
+		local tween = TweenService:Create(panel, TweenInfo.new(0.8, Enum.EasingStyle.Quad), { CFrame = goal })
+		tween:Play()
+	end
+
+	prompt.Triggered:Connect(function(player)
+		if door.onTrigger then
+			door.onTrigger(player, door)
+		end
+	end)
+
+	return door
+end
+
+function Cardboard.buildWorld(folder)
+	folder:ClearAllChildren()
+	local world = { doors = {}, hideBoxes = {}, patrolPoints = {} }
+	local rng = Random.new()
+
+	local function floorSlab(name, cx, cz, w, d)
+		part({ Name = name, Size = Vector3.new(w, 1, d), CFrame = CFrame.new(cx, -0.5, cz), Color = COLORS.floor }, folder)
+		part({ Name = name .. "Plafond", Size = Vector3.new(w, 1, d), CFrame = CFrame.new(cx, WALL_HEIGHT + 0.5, cz), Color = COLORS.wallDark }, folder)
+	end
+
+	local function lamp(cx, cz)
+		local shade = part({
+			Name = "Lampe",
+			Size = Vector3.new(3, 0.5, 3),
+			CFrame = CFrame.new(cx, WALL_HEIGHT - 1, cz),
+			Color = Color3.fromRGB(255, 240, 200),
+			Material = Enum.Material.Neon,
+		}, folder)
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(255, 230, 180)
+		light.Brightness = 1
+		light.Range = 32
+		light.Parent = shade
+		table.insert(world.patrolPoints, Vector3.new(cx, 3, cz))
+		return shade
+	end
+
+	local function boxStack(cx, cz)
+		for i = 1, rng:NextInteger(2, 3) do
+			local s = rng:NextInteger(3, 5)
+			part({
+				Name = "Boite",
+				Size = Vector3.new(s, s, s),
+				CFrame = CFrame.new(cx + rng:NextNumber(-1, 1), s / 2 + (i - 1) * s, cz + rng:NextNumber(-1, 1))
+					* CFrame.Angles(0, rng:NextNumber(0, math.pi), 0),
+				Color = COLORS.box,
+			}, folder)
+		end
+	end
+
+	local function hideBox(cx, cz)
+		local group = Instance.new("Model")
+		group.Name = "Cache"
+		local inner = 6
+		part({ Name = "CacheMur1", Size = Vector3.new(inner, 7, 0.6), CFrame = CFrame.new(cx - inner / 2, 3.5, cz), Color = COLORS.box }, group)
+		part({ Name = "CacheMur2", Size = Vector3.new(inner, 7, 0.6), CFrame = CFrame.new(cx + inner / 2, 3.5, cz), Color = COLORS.box }, group)
+		part({ Name = "CacheMur3", Size = Vector3.new(inner, 7, 0.6), CFrame = CFrame.new(cx, 3.5, cz + inner / 2), Color = COLORS.box }, group)
+		part({ Name = "CacheToit", Size = Vector3.new(inner + 0.6, 0.6, inner), CFrame = CFrame.new(cx, 7.2, cz), Color = COLORS.box }, group)
+		local floorPad = part({ Name = "CacheSol", Size = Vector3.new(inner, 0.4, inner), CFrame = CFrame.new(cx, 0.2, cz), Color = COLORS.wallDark }, group)
+		local prompt = Instance.new("ProximityPrompt")
+		prompt.ActionText = "Se cacher"
+		prompt.ObjectText = "Boîte en carton"
+		prompt.MaxActivationDistance = 8
+		prompt.RequiresLineOfSight = false
+		prompt.Parent = floorPad
+		world.hideBoxes[#world.hideBoxes + 1] = { model = group, center = Vector3.new(cx, 3, cz), prompt = prompt, pad = floorPad }
+		group.Parent = folder
+	end
+
+	floorSlab("Chambre", 0, 0, 24, 24)
+	lamp(0, 0)
+	floorSlab("Couloir", 28, 0, 32, 10)
+	lamp(28, 0)
+	floorSlab("Hall", 54, 0, 20, 20)
+	lamp(54, 0)
+	floorSlab("Machines", 78, 0, 28, 28)
+	lamp(78, 0)
+	floorSlab("Annexe", 80, 24, 20, 20)
+	lamp(80, 24)
+	floorSlab("Reserve", 54, -24, 20, 28)
+	lamp(54, -24)
+	floorSlab("GrandeSalle", 50, 26, 36, 32)
+	lamp(50, 26)
+
+	Cardboard.buildWall(folder, "z", 12, -12, 12, { { -4, 4 } })
+	Cardboard.buildWall(folder, "z", -12, -12, 12, {})
+	Cardboard.buildWall(folder, "x", -12, -12, 12, {})
+	Cardboard.buildWall(folder, "x", 12, -12, 12, {})
+	Cardboard.buildWall(folder, "x", -5, 12, 44, {})
+	Cardboard.buildWall(folder, "x", 5, 12, 44, {})
+	Cardboard.buildWall(folder, "x", -10, 44, 64, { { 46, 54 } })
+	Cardboard.buildWall(folder, "x", 10, 44, 64, { { 46, 54 } })
+	Cardboard.buildWall(folder, "z", 64, -10, 10, { { -4, 4 } })
+	Cardboard.buildWall(folder, "x", -14, 64, 92, {})
+	Cardboard.buildWall(folder, "z", 92, -14, 14, {})
+	Cardboard.buildWall(folder, "x", 14, 64, 92, { { 72, 88 } })
+	Cardboard.buildWall(folder, "z", 70, 14, 34, {})
+	Cardboard.buildWall(folder, "z", 90, 14, 34, {})
+	Cardboard.buildWall(folder, "x", 34, 70, 90, {})
+	Cardboard.buildWall(folder, "z", 44, -38, -10, {})
+	Cardboard.buildWall(folder, "z", 64, -38, -10, {})
+	Cardboard.buildWall(folder, "x", -38, 44, 64, {})
+	Cardboard.buildWall(folder, "z", 32, 10, 42, {})
+	Cardboard.buildWall(folder, "z", 68, 10, 42, {})
+	Cardboard.buildWall(folder, "x", 42, 32, 68, { { 46, 54 } })
+
+	world.doors.chambre = Cardboard.makeDoor(folder, Vector3.new(12, 0, 0), "z", { locked = true, name = "Porte de la chambre" })
+	world.doors.grande = Cardboard.makeDoor(folder, Vector3.new(50, 0, 10), "x", { locked = true, name = "Grande porte" })
+	world.doors.sortie = Cardboard.makeDoor(folder, Vector3.new(50, 0, 42), "x", { locked = true, name = "SORTIE" })
+
+	local barricade = Instance.new("Model")
+	barricade.Name = "Barricade"
+	for i = 1, 4 do
+		local plank = part({
+			Name = "Planche",
+			Size = Vector3.new(9, 2.2, 0.8),
+			CFrame = CFrame.new(80, 1.5 + i * 2.4, 14 + (i % 2) * 0.6) * CFrame.Angles(0, math.rad(i % 2 == 0 and 4 or -3), 0),
+			Color = COLORS.flap,
+		}, barricade)
+		plank:SetAttribute("Breakable", true)
+	end
+	barricade.Parent = folder
+	world.barricade = barricade
+
+	hideBox(48, -32)
+	hideBox(60, -32)
+	hideBox(54, -16)
+	hideBox(46, 6)
+	hideBox(62, -6)
+	hideBox(62, 6)
+	hideBox(40, 20)
+	hideBox(60, 20)
+	hideBox(36, 36)
+
+	boxStack(-4, -4)
+	boxStack(5, -6)
+	boxStack(-6, 5)
+	boxStack(70, 8)
+	boxStack(88, 10)
+	boxStack(44, -34)
+	boxStack(38, 34)
+	boxStack(62, 22)
+	boxStack(66, 38)
+
+	local doodles = { ">:((", "?!", "AIDE", "NE CRIE PAS", "IL NOUS VOIT", "COUREZ", "5 STICKMEN", "SORTIE ?" }
+	local doodleSpots = {
+		{ CFrame.new(-6, 6, 11.4) },
+		{ CFrame.new(11.4, 6, -6) * CFrame.Angles(0, math.rad(-90), 0) },
+		{ CFrame.new(28, 6, -4.4) * CFrame.Angles(0, math.rad(180), 0) },
+		{ CFrame.new(43.4, 6, 6) * CFrame.Angles(0, math.rad(90), 0) },
+		{ CFrame.new(70, 6, 6.6) * CFrame.Angles(0, math.rad(90), 0) },
+		{ CFrame.new(50, 6, -9.4) * CFrame.Angles(0, math.rad(180), 0) },
+		{ CFrame.new(64.6, 6, -4) * CFrame.Angles(0, math.rad(-90), 0) },
+		{ CFrame.new(38.6, 6, 26) * CFrame.Angles(0, math.rad(90), 0) },
+	}
+	for i, spot in doodleSpots do
+		doodle(folder, spot[1], doodles[(i % #doodles) + 1])
+	end
+
+	local spawn = Instance.new("SpawnLocation")
+	spawn.Name = "Spawn"
+	spawn.Size = Vector3.new(10, 0.6, 10)
+	spawn.CFrame = CFrame.new(0, 0.3, 4)
+	spawn.Color = COLORS.wallDark
+	spawn.Anchored = true
+	spawn.Duration = 0
+	spawn.Parent = folder
+
+	world.spawnPosition = Vector3.new(0, 4, 4)
+	world.leverSpots = {
+		Vector3.new(68, 2, -10),
+		Vector3.new(88, 2, -10),
+		Vector3.new(88, 2, 10),
+	}
+	world.handleSpot = Vector3.new(-8, 2.2, -6)
+	world.keySpot = Vector3.new(80, 2.2, 24)
+	world.monsterSpawn = Vector3.new(54, 3, 0)
+	world.barricadePosition = Vector3.new(80, 3, 14)
+
+	return world
+end
+
+return Cardboard
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="8">
+        <Properties>
+          <string name="Name">Progression</string>
+          <string name="Source"><![CDATA[local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Config = require(ReplicatedStorage.Shared.Config)
+
+local Progression = {}
+Progression.chapter = 1
+Progression.leversDone = 0
+Progression.handleFound = false
+Progression.keyFound = false
+Progression.barricadeBroken = false
+Progression.OnChapterChanged = nil
+
+local chapterValue, objectiveValue
+
+function Progression.Setup()
+	chapterValue = Instance.new("IntValue")
+	chapterValue.Name = "Chapter"
+	chapterValue.Value = 1
+	chapterValue.Parent = ReplicatedStorage
+
+	objectiveValue = Instance.new("StringValue")
+	objectiveValue.Name = "Objective"
+	objectiveValue.Value = Progression.ObjectiveText()
+	objectiveValue.Parent = ReplicatedStorage
+end
+
+function Progression.Reset()
+	Progression.chapter = 1
+	Progression.leversDone = 0
+	Progression.handleFound = false
+	Progression.keyFound = false
+	Progression.barricadeBroken = false
+	if chapterValue then
+		chapterValue.Value = 1
+	end
+	if objectiveValue then
+		objectiveValue.Value = Progression.ObjectiveText()
+	end
+end
+
+function Progression.ObjectiveText()
+	local base = Config.Chapters[Progression.chapter].objective
+	if Progression.chapter == 2 then
+		base = "Chapitre 2 — Le bâtiment : répare les 3 leviers (" .. Progression.leversDone .. "/3)"
+	elseif Progression.chapter == 4 and not Progression.keyFound then
+		base = "Chapitre 4 — La destruction : trouve la clé rouillée"
+	end
+	return base
+end
+
+function Progression.RefreshObjective()
+	if objectiveValue then
+		objectiveValue.Value = Progression.ObjectiveText()
+	end
+end
+
+function Progression.SetChapter(n)
+	Progression.chapter = n
+	if chapterValue then
+		chapterValue.Value = n
+	end
+	Progression.RefreshObjective()
+	if Progression.OnChapterChanged then
+		Progression.OnChapterChanged(n)
+	end
+end
+
+function Progression.GetChapter()
+	return Progression.chapter
+end
+
+function Progression.GetAggression()
+	return Config.Chapters[Progression.chapter].aggression
+end
+
+function Progression.IsMonsterActive()
+	return Config.Chapters[Progression.chapter].monsterActive
+end
+
+return Progression
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="9">
+        <Properties>
+          <string name="Name">Stickman</string>
+          <string name="Source"><![CDATA[local PathfindingService = game:GetService("PathfindingService")
+local RunService = game:GetService("RunService")
+
+local Stickman = {}
+
+function Stickman.Build(parent, spawnPosition)
+	local model = Instance.new("Model")
+	model.Name = "GrandStickman"
+
+	local function limb(name, size, color)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = size
+		p.Color = color or Color3.fromRGB(35, 30, 27)
+		p.Material = Enum.Material.SmoothPlastic
+		p.CanCollide = false
+		p.Massless = true
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		p.Parent = model
+		return p
+	end
+
+	local torso = limb("Root", Vector3.new(3.2, 6, 1.7))
+	torso.Anchored = true
+	torso.CFrame = CFrame.new(spawnPosition)
+
+	local function motor(part1, c0, c1)
+		local m = Instance.new("Motor6D")
+		m.Part0 = torso
+		m.Part1 = part1
+		m.C0 = c0
+		m.C1 = c1
+		m.Parent = torso
+		return m
+	end
+
+	local head = limb("Tete", Vector3.new(2.6, 3, 1.6), Color3.fromRGB(45, 38, 33))
+	local headMotor = motor(head, CFrame.new(0, 4.5, 0), CFrame.new(0, 0.5, 0))
+	head.CFrame = torso.CFrame * headMotor.C0 * headMotor.C1:Inverse()
+
+	local armL = limb("BrasG", Vector3.new(0.9, 7, 0.9))
+	local armR = limb("BrasD", Vector3.new(0.9, 7, 0.9))
+	local armLMotor = motor(armL, CFrame.new(-2, 2.8, 0), CFrame.new(0, 3.5, 0))
+	local armRMotor = motor(armR, CFrame.new(2, 2.8, 0), CFrame.new(0, 3.5, 0))
+	armL.CFrame = torso.CFrame * armLMotor.C0 * armLMotor.C1:Inverse()
+	armR.CFrame = torso.CFrame * armRMotor.C0 * armRMotor.C1:Inverse()
+
+	local legL = limb("JambeG", Vector3.new(1.1, 8, 1.1))
+	local legR = limb("JambeD", Vector3.new(1.1, 8, 1.1))
+	local legLMotor = motor(legL, CFrame.new(-1.2, -3, 0), CFrame.new(0, 4, 0))
+	local legRMotor = motor(legR, CFrame.new(1.2, -3, 0), CFrame.new(0, 4, 0))
+	legL.CFrame = torso.CFrame * legLMotor.C0 * legLMotor.C1:Inverse()
+	legR.CFrame = torso.CFrame * legRMotor.C0 * legRMotor.C1:Inverse()
+
+	for _, offset in { -0.7, 0.7 } do
+		local eye = Instance.new("Part")
+		eye.Name = "Oeil"
+		eye.Size = Vector3.new(0.5, 0.5, 0.2)
+		eye.Color = Color3.fromRGB(255, 40, 40)
+		eye.Material = Enum.Material.Neon
+		eye.CanCollide = false
+		eye.Massless = true
+		eye.CFrame = head.CFrame * CFrame.new(offset, 0.2, -0.85)
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = head
+		weld.Part1 = eye
+		weld.Parent = eye
+		eye.Parent = model
+	end
+
+	local face = Instance.new("SurfaceGui")
+	face.Face = Enum.NormalId.Front
+	face.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	face.PixelsPerStud = 20
+	face.Parent = head
+	local faceLabel = Instance.new("TextLabel")
+	faceLabel.Size = UDim2.fromScale(1, 1)
+	faceLabel.BackgroundTransparency = 1
+	faceLabel.Font = Enum.Font.PatrickHand
+	faceLabel.TextScaled = true
+	faceLabel.TextColor3 = Color3.fromRGB(15, 12, 10)
+	faceLabel.Text = ">o(" 
+	faceLabel.Parent = face
+
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(255, 30, 30)
+	light.Brightness = 1
+	light.Range = 18
+	light.Parent = torso
+
+	local stepSound = Instance.new("Sound")
+	stepSound.SoundId = "rbxasset://sounds/bass.wav"
+	stepSound.PlaybackSpeed = 0.5
+	stepSound.Volume = 3
+	stepSound.RollOffMaxDistance = 220
+	stepSound.Parent = torso
+
+	model.PrimaryPart = torso
+	model:SetAttribute("SpeedMultiplier", 1)
+	model.Parent = parent
+	return model
+end
+
+function Stickman.Start(model, config, ctx)
+	local root = model.PrimaryPart
+	local head = model:FindFirstChild("Tete")
+	local stepSound = root:FindFirstChildOfClass("Sound")
+	local torsoMotors = {}
+	for _, m in root:GetChildren() do
+		if m:IsA("Motor6D") then
+			torsoMotors[m.Part1.Name] = m
+		end
+	end
+	local baseC0 = {}
+	for name, m in torsoMotors do
+		baseC0[name] = m.C0
+	end
+
+	local path = PathfindingService:CreatePath({
+		AgentRadius = 4,
+		AgentHeight = 18,
+		AgentCanJump = false,
+		WaypointSpacing = 5,
+	})
+
+	local state = "PATROUILLE"
+	local waypoints = {}
+	local waypointIndex = 1
+	local nextPathAt = 0
+	local stateSince = os.clock()
+	local lastKnown = nil
+	local patrolIndex = 0
+	local walkPhase = 0
+	local lastStepPhase = 0
+	local breakTimer = 0
+
+	local function aggression()
+		return ctx.getAggression and ctx.getAggression() or 1
+	end
+
+	local function speedFor(chasing)
+		local mult = model:GetAttribute("SpeedMultiplier") or 1
+		local base = chasing and config.ChaseSpeed[aggression()] or config.PatrolSpeed[aggression()]
+		return base * mult
+	end
+
+	local function computePath(targetPosition, chase)
+		local ok = pcall(function()
+			path:ComputeAsync(root.Position, targetPosition)
+		end)
+		if ok and path.Status == Enum.PathStatus.Success then
+			waypoints = path:GetWaypoints()
+			waypointIndex = 2
+			nextPathAt = os.clock() + (chase and 0.4 or 1.2)
+			return true
+		end
+		nextPathAt = os.clock() + 0.8
+		return false
+	end
+
+	local function moveTo(point, speed, dt)
+		local flat = Vector3.new(point.X, root.Position.Y, point.Z)
+		local direction = flat - root.Position
+		if direction.Magnitude < 2.5 then
+			return true
+		end
+		local step = root.Position + direction.Unit * speed * dt
+		root.CFrame = CFrame.lookAt(step, step + direction.Unit)
+		return false
+	end
+
+	local function playersVisible(maxDistance, requireFacing)
+		local found = nil
+		local best = maxDistance
+		local origin = head and head.Position or root.Position
+		for _, player in game:GetService("Players"):GetPlayers() do
+			local character = player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			local targetRoot = character and character:FindFirstChild("HumanoidRootPart")
+			if humanoid and humanoid.Health > 0 and targetRoot and not player:GetAttribute("Hidden") then
+				local offset = targetRoot.Position - origin
+				local distance = offset.Magnitude
+				if distance < best then
+					local facingOk = true
+					if requireFacing then
+						facingOk = root.CFrame.LookVector:Dot(offset.Unit) > 0.05
+					end
+					if facingOk then
+						local params = RaycastParams.new()
+						params.FilterDescendantsInstances = { model }
+						params.FilterType = Enum.RaycastFilterType.Exclude
+						local hit = workspace:Raycast(origin, offset, params)
+						if not hit or hit.Instance:IsDescendantOf(character) then
+							found = character
+							best = distance
+						end
+					end
+				end
+			end
+		end
+		return found
+	end
+
+	local function nearestNoise()
+		if not ctx.getNoise then
+			return nil
+		end
+		return ctx.getNoise(config.HearingRadius[aggression()], root.Position)
+	end
+
+	local function setState(newState)
+		if state ~= newState then
+			state = newState
+			stateSince = os.clock()
+		end
+	end
+
+	local function nearestBreakable()
+		local best, bestDistance = nil, 9
+		for _, descendant in workspace:GetDescendants() do
+			if descendant:IsA("BasePart") and descendant:GetAttribute("Breakable") then
+				local d = (descendant.Position - root.Position).Magnitude
+				if d < bestDistance then
+					best, bestDistance = descendant, d
+				end
+			end
+		end
+		return best
+	end
+
+	local connection
+	connection = RunService.Heartbeat:Connect(function(dt)
+		local agg = aggression()
+		if agg < 1 then
+			return
+		end
+		local speed = speedFor(state == "POURSUITE")
+		local goal = nil
+		local chasing = false
+
+		if ctx.orderedGoal then
+			goal = ctx.orderedGoal()
+		end
+
+		if state ~= "POURSUITE" then
+			local seen = playersVisible(config.DetectRadius[agg], state == "PATROUILLE")
+			if seen then
+				lastKnown = seen:FindFirstChild("HumanoidRootPart").Position
+				setState("POURSUITE")
+			else
+				local noise = nearestNoise()
+				if noise then
+					lastKnown = noise
+					setState("ENQUETE")
+					goal = nil
+				end
+			end
+		end
+
+		if state == "POURSUITE" then
+			chasing = true
+			local target = playersVisible(config.DetectRadius[agg] + 25, false)
+			if target then
+				lastKnown = target:FindFirstChild("HumanoidRootPart").Position
+				if os.clock() >= nextPathAt or waypointIndex > #waypoints then
+					computePath(lastKnown, true)
+				end
+			elseif lastKnown then
+				if os.clock() >= nextPathAt or waypointIndex > #waypoints then
+					computePath(lastKnown, true)
+				end
+				if (lastKnown - root.Position).Magnitude < 6 or os.clock() - stateSince > config.LoseSightTime * 2 then
+					setState("RECHERCHE")
+					stateSince = os.clock()
+				end
+			else
+				setState("RECHERCHE")
+			end
+
+			local breakable = nearestBreakable()
+			if breakable then
+				breakTimer += dt
+				speed = speedFor(true) * 0.2
+				if breakTimer >= config.BreakTime then
+					breakTimer = 0
+					breakable:Destroy()
+					if stepSound then
+						stepSound:Play()
+					end
+					if ctx.onBreak then
+						ctx.onBreak()
+					end
+				end
+			else
+				breakTimer = 0
+			end
+		elseif state == "ENQUETE" then
+			if lastKnown then
+				if os.clock() >= nextPathAt or waypointIndex > #waypoints then
+					computePath(lastKnown, false)
+				end
+				if (lastKnown - root.Position).Magnitude < 6 then
+					setState("RECHERCHE")
+				end
+			else
+				setState("PATROUILLE")
+			end
+		elseif state == "RECHERCHE" then
+			if lastKnown and (lastKnown - root.Position).Magnitude > 6 then
+				if os.clock() >= nextPathAt or waypointIndex > #waypoints then
+					computePath(lastKnown, false)
+				end
+			end
+			if os.clock() - stateSince > config.PatienceTime then
+				setState("PATROUILLE")
+				lastKnown = nil
+			end
+		elseif state == "PATROUILLE" then
+			if not goal then
+				if waypointIndex > #waypoints or #waypoints == 0 then
+					local points = ctx.patrolPoints
+					if #points > 0 then
+						patrolIndex = patrolIndex % #points + 1
+						computePath(points[patrolIndex], false)
+					end
+				end
+			elseif os.clock() >= nextPathAt or waypointIndex > #waypoints then
+				computePath(goal, false)
+			end
+		end
+
+		local waypoint = waypoints[waypointIndex]
+		local arrived = false
+		if waypoint then
+			arrived = moveTo(waypoint.Position, speed, dt)
+			if arrived then
+				waypointIndex += 1
+			end
+			walkPhase += speed * dt * 0.55
+		else
+			walkPhase += dt * 0.5
+		end
+
+		local swing = math.sin(walkPhase) * (chasing and 0.9 or 0.55)
+		if torsoMotors.JambeG then
+			torsoMotors.JambeG.C0 = baseC0.JambeG * CFrame.Angles(swing, 0, 0)
+			torsoMotors.JambeD.C0 = baseC0.JambeD * CFrame.Angles(-swing, 0, 0)
+		end
+		if torsoMotors.BrasG then
+			if chasing then
+				torsoMotors.BrasG.C0 = baseC0.BrasG * CFrame.Angles(math.rad(-80) + swing * 0.25, 0, 0)
+				torsoMotors.BrasD.C0 = baseC0.BrasD * CFrame.Angles(math.rad(-80) - swing * 0.25, 0, 0)
+			else
+				torsoMotors.BrasG.C0 = baseC0.BrasG * CFrame.Angles(-swing, 0, 0)
+				torsoMotors.BrasD.C0 = baseC0.BrasD * CFrame.Angles(swing, 0, 0)
+			end
+		end
+		if torsoMotors.Tete then
+			torsoMotors.Tete.C0 = baseC0.Tete * CFrame.Angles(math.sin(walkPhase * 2) * 0.04, math.sin(walkPhase * 0.5) * 0.15, 0)
+		end
+
+		if stepSound and math.floor(walkPhase / math.pi) > math.floor(lastStepPhase / math.pi) then
+			stepSound:Play()
+		end
+		lastStepPhase = walkPhase
+	end)
+
+	return connection
+end
+
+return Stickman
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="StarterPlayer" referent="10">
+    <Properties>
+      <string name="Name">StarterPlayer</string>
+      <token name="CameraMode">1</token>
+      <bool name="EnableMouseLockOption">false</bool>
+    </Properties>
+    <Item class="StarterPlayerScripts" referent="11">
+      <Properties>
+        <string name="Name">StarterPlayerScripts</string>
+      </Properties>
+      <Item class="LocalScript" referent="12">
+        <Properties>
+          <string name="Name">Client</string>
+          <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+local Config = require(ReplicatedStorage.Shared.Config)
+local Roles = require(ReplicatedStorage.Shared.Roles)
+
+local remotes = ReplicatedStorage:WaitForChild("Remotes")
+local setRoleRemote = remotes:WaitForChild("SetRole")
+local noiseRemote = remotes:WaitForChild("Noise")
+local feedbackRemote = remotes:WaitForChild("Feedback")
+local objectiveValue = ReplicatedStorage:WaitForChild("Objective")
+local chapterValue = ReplicatedStorage:WaitForChild("Chapter")
+
+camera.CameraType = Enum.CameraType.Custom
+player.CameraMode = Enum.CameraMode.LockFirstPerson
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "StickmenHUD"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local objective = Instance.new("TextLabel")
+objective.AnchorPoint = Vector2.new(0.5, 0)
+objective.Position = UDim2.new(0.5, 0, 0.03, 0)
+objective.Size = UDim2.new(0, 560, 0, 36)
+objective.BackgroundColor3 = Color3.fromRGB(20, 15, 10)
+objective.BackgroundTransparency = 0.35
+objective.TextColor3 = Color3.fromRGB(240, 220, 180)
+objective.Font = Enum.Font.PatrickHand
+objective.TextSize = 20
+objective.Text = objectiveValue.Value
+objective.Parent = gui
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = objective
+
+local message = Instance.new("TextLabel")
+message.AnchorPoint = Vector2.new(0.5, 0.5)
+message.Position = UDim2.new(0.5, 0, 0.38, 0)
+message.Size = UDim2.new(0, 700, 0, 90)
+message.BackgroundTransparency = 1
+message.TextColor3 = Color3.fromRGB(255, 80, 60)
+message.Font = Enum.Font.PatrickHand
+message.TextScaled = true
+message.TextStrokeTransparency = 0.5
+message.Text = ""
+message.Visible = false
+message.Parent = gui
+
+local chapterTitle = Instance.new("TextLabel")
+chapterTitle.AnchorPoint = Vector2.new(0.5, 0.5)
+chapterTitle.Position = UDim2.new(0.5, 0, 0.3, 0)
+chapterTitle.Size = UDim2.new(0, 800, 0, 70)
+chapterTitle.BackgroundTransparency = 1
+chapterTitle.TextColor3 = Color3.fromRGB(240, 220, 180)
+chapterTitle.Font = Enum.Font.PatrickHand
+chapterTitle.TextScaled = true
+chapterTitle.TextStrokeTransparency = 0.4
+chapterTitle.Text = ""
+chapterTitle.Visible = false
+chapterTitle.Parent = gui
+
+local staminaBack = Instance.new("Frame")
+staminaBack.AnchorPoint = Vector2.new(0.5, 1)
+staminaBack.Position = UDim2.new(0.5, 0, 1, -46)
+staminaBack.Size = UDim2.new(0, 240, 0, 12)
+staminaBack.BackgroundColor3 = Color3.fromRGB(25, 20, 15)
+staminaBack.BackgroundTransparency = 0.3
+staminaBack.BorderSizePixel = 0
+staminaBack.Parent = gui
+local staminaCorner = Instance.new("UICorner")
+staminaCorner.CornerRadius = UDim.new(1, 0)
+staminaCorner.Parent = staminaBack
+
+local staminaBar = Instance.new("Frame")
+staminaBar.Size = UDim2.new(1, 0, 1, 0)
+staminaBar.BackgroundColor3 = Color3.fromRGB(210, 170, 110)
+staminaBar.BorderSizePixel = 0
+staminaBar.Parent = staminaBack
+local barCorner = Instance.new("UICorner")
+barCorner.CornerRadius = UDim.new(1, 0)
+barCorner.Parent = staminaBar
+
+local roleFrame = Instance.new("Frame")
+roleFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+roleFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+roleFrame.Size = UDim2.new(0, 560, 0, 330)
+roleFrame.BackgroundColor3 = Color3.fromRGB(30, 24, 18)
+roleFrame.BackgroundTransparency = 0.08
+roleFrame.Parent = gui
+local roleCorner = Instance.new("UICorner")
+roleCorner.CornerRadius = UDim.new(0, 14)
+roleCorner.Parent = roleFrame
+
+local roleTitle = Instance.new("TextLabel")
+roleTitle.Size = UDim2.new(1, 0, 0, 50)
+roleTitle.BackgroundTransparency = 1
+roleTitle.TextColor3 = Color3.fromRGB(240, 220, 180)
+roleTitle.Font = Enum.Font.PatrickHand
+roleTitle.TextScaled = true
+roleTitle.Text = "Qui es-tu parmi les cinq Stickmen ?"
+roleTitle.Parent = roleFrame
+
+local roleList = Instance.new("ScrollingFrame")
+roleList.Position = UDim2.new(0, 16, 0, 56)
+roleList.Size = UDim2.new(1, -32, 1, -72)
+roleList.BackgroundTransparency = 1
+roleList.ScrollBarThickness = 6
+roleList.CanvasSize = UDim2.new(0, 0, 0, 0)
+roleList.Parent = roleFrame
+local roleLayout = Instance.new("UIListLayout")
+roleLayout.Padding = UDim.new(0, 8)
+roleLayout.Parent = roleList
+
+for roleName, role in Roles do
+	if roleName ~= "Apply" then
+		local button = Instance.new("TextButton")
+		button.Size = UDim2.new(1, 0, 0, 44)
+		button.BackgroundColor3 = Color3.fromRGB(45, 36, 26)
+		button.TextColor3 = role.color
+		button.Font = Enum.Font.PatrickHand
+		button.TextSize = 20
+		button.Text = role.label .. "  —  " .. role.desc
+		button.TextXAlignment = Enum.TextXAlignment.Left
+		button.Parent = roleList
+		local bCorner = Instance.new("UICorner")
+		bCorner.CornerRadius = UDim.new(0, 8)
+		bCorner.Parent = button
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft = UDim.new(0, 12)
+		pad.Parent = button
+		button.MouseButton1Click:Connect(function()
+			setRoleRemote:FireServer(roleName)
+		end)
+	end
+end
+
+objectiveValue.Changed:Connect(function(value)
+	objective.Text = value
+end)
+
+local function showMessage(text, color, duration)
+	message.TextColor3 = color or Color3.fromRGB(255, 80, 60)
+	message.Text = text
+	message.Visible = true
+	task.delay(duration or 3.5, function()
+		if message.Text == text then
+			message.Visible = false
+		end
+	end)
+end
+
+local chapterNames = {
+	[1] = "Chapitre 1 — Le réveil",
+	[2] = "Chapitre 2 — Le bâtiment",
+	[3] = "Chapitre 3 — La chasse",
+	[4] = "Chapitre 4 — La destruction",
+	[5] = "Chapitre 5 — L'évasion",
+}
+
+chapterValue.Changed:Connect(function(value)
+	roleFrame.Visible = false
+	chapterTitle.Text = chapterNames[value] or ""
+	chapterTitle.Visible = true
+	task.delay(3.5, function()
+		if chapterTitle.Text == chapterNames[value] then
+			chapterTitle.Visible = false
+		end
+	end)
+end)
+
+feedbackRemote.OnClientEvent:Connect(function(kind, extra)
+	if kind == "PICKUP" then
+		showMessage(tostring(extra), Color3.fromRGB(140, 220, 120), 3.5)
+	elseif kind == "LOCKED" then
+		showMessage(tostring(extra), Color3.fromRGB(255, 200, 80), 3)
+	elseif kind == "DIED" then
+		showMessage("Le grand Stickman t'a attrapé...", Color3.fromRGB(255, 60, 50), 4)
+	elseif kind == "ROLE" then
+		roleFrame.Visible = false
+		showMessage("Tu es " .. tostring(extra) .. " !", Color3.fromRGB(140, 220, 120), 3)
+	elseif kind == "ENDING" then
+		showMessage("LES CINQ STICKMEN SONT ÉCHAPPÉS... mais le carton bouge encore.", Color3.fromRGB(240, 220, 180), 9)
+	end
+end)
+
+local stamina = Config.MaxStamina
+local sprinting = false
+local crouching = false
+local lastNoiseAt = 0
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.LeftShift then
+		sprinting = true
+	elseif input.KeyCode == Enum.KeyCode.LeftControl then
+		crouching = true
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.LeftShift then
+		sprinting = false
+	elseif input.KeyCode == Enum.KeyCode.LeftControl then
+		crouching = false
+	end
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root then
+		return
+	end
+
+	local sprintBonus = player:GetAttribute("SprintBonus") or 0
+	local staminaBonus = player:GetAttribute("StaminaBonus") or 0
+	local sprintSpeed = Config.SprintSpeed + sprintBonus
+	local moving = humanoid.MoveDirection.Magnitude > 0.1
+
+	local effectiveSprint = sprinting and not crouching and not player:GetAttribute("Hidden")
+	if effectiveSprint and stamina > 0 and moving then
+		stamina = math.max(0, stamina - Config.SprintStaminaDrain * dt)
+		humanoid.WalkSpeed = sprintSpeed
+	else
+		stamina = math.min(Config.MaxStamina, stamina + (Config.StaminaRegen + staminaBonus) * dt)
+		humanoid.WalkSpeed = crouching and Config.CrouchSpeed or Config.WalkSpeed
+	end
+	staminaBar.Size = UDim2.new(stamina / Config.MaxStamina, 0, 1, 0)
+
+	if effectiveSprint and moving and stamina > 0 and os.clock() - lastNoiseAt > 0.6 then
+		lastNoiseAt = os.clock()
+		noiseRemote:FireServer()
+	end
+
+	local speed = humanoid.WalkSpeed
+	local bobAmount = moving and (speed >= sprintSpeed and 0.35 or 0.18) or 0.05
+	local bobSpeed = moving and (speed >= sprintSpeed and 11 or 7) or 2
+	local bob = math.sin(os.clock() * bobSpeed) * bobAmount
+	local crouchOffset = crouching and -1.2 or 0
+	humanoid.CameraOffset = Vector3.new(0, crouchOffset, 0)
+	local currentCFrame = camera.CFrame
+	camera.CFrame = currentCFrame * CFrame.new(0, bob * 0.1, 0)
+end)
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="Workspace" referent="13">
+    <Properties>
+      <string name="Name">Workspace</string>
+      <float name="Gravity">196.1</float>
+      <bool name="NeedsPivotMigration">false</bool>
+    </Properties>
+  </Item>
+</roblox>

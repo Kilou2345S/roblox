@@ -5,13 +5,13 @@
     "ReplicatedStorage": {
       "$className": "ReplicatedStorage",
       "Shared": {
-        "$path": "five-stickmen/src/shared"
+        "$path": "src/shared"
       }
     },
     "ServerScriptService": {
       "$className": "ServerScriptService",
       "Server": {
-        "$path": "five-stickmen/src/server"
+        "$path": "src/server"
       }
     },
     "StarterPlayer": {
@@ -23,7 +23,7 @@
       "StarterPlayerScripts": {
         "$className": "StarterPlayerScripts",
         "Client": {
-          "$path": "five-stickmen/src/client"
+          "$path": "src/client"
         }
       }
     },
