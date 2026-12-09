@@ -1,0 +1,41 @@
+{
+  "name": "the-rage",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Shared": {
+        "$path": "src/shared"
+      }
+    },
+    "ServerScriptService": {
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "Client": {
+          "$path": "src/client"
+        }
+      }
+    },
+    "Workspace": {
+      "$properties": {
+        "FilteringEnabled": true
+      }
+    },
+    "Lighting": {
+      "$properties": {
+        "Ambient": [0.05, 0.045, 0.04],
+        "OutdoorAmbient": [0.08, 0.075, 0.09],
+        "Brightness": 1.2,
+        "ClockTime": 0,
+        "FogColor": [0.06, 0.055, 0.065],
+        "FogEnd": 450,
+        "FogStart": 60,
+        "GlobalShadows": true,
+        "Technology": "ShadowMap"
+      }
+    }
+  }
+}
